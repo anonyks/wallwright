@@ -1,0 +1,119 @@
+#!/bin/bash
+# wallwright: control a running Wallwright from the shell, through its named pipe.
+#
+# Unlike `echo ... > /tmp/wallwright-<uid>.pipe`, this never hangs when the app isn't running,
+# rejects commands the app would silently ignore, and prints replies.
+
+uid=$(id -u)
+pipe="/tmp/wallwright-$uid.pipe"
+status_file="/tmp/wallwright-$uid-status.json"
+palette_file="/tmp/wallwright-$uid-palette.json"
+
+usage() {
+    cat <<'USAGE'
+Usage: wallwright <command>
+
+  pause | resume | toggle         control playback
+  mute | unmute | togglemute      control sound
+  volume <0-100>
+  next | prev                     move through the playlist
+  apply <title>                   apply the first wallpaper whose title contains this
+  import <file>                   add a video or image to the library
+  pin                             pin or unpin the current wallpaper
+  status                          print the current state as JSON
+  palette                         print the current wallpaper's colors as JSON
+  clock                           show or hide the clock
+  clock-align <left|center|right>
+  clearcache                      clear the thumbnail cache
+  quit
+USAGE
+}
+
+die() { echo "wallwright: $*" >&2; exit 1; }
+bad_usage() { echo "wallwright: $*" >&2; echo >&2; usage >&2; exit 2; }
+
+is_running() { pgrep -x -U "$uid" Wallwright >/dev/null; }
+
+# Opening a pipe for writing waits for a reader, so the write gets its own process and a limit.
+send() {
+    is_running || die "Wallwright isn't running"
+    [ -p "$pipe" ] && [ -O "$pipe" ] || die "no command pipe at $pipe"
+    ( printf '%s\n' "$1" > "$pipe" ) &
+    local writer=$!
+    for _ in $(seq 60); do
+        if ! kill -0 "$writer" 2>/dev/null; then
+            wait "$writer" || die "couldn't send the command"
+            return 0
+        fi
+        sleep 0.05
+    done
+    kill "$writer" 2>/dev/null
+    wait "$writer" 2>/dev/null
+    die "Wallwright isn't reading commands"
+}
+
+# Sends a command that answers through a file, and waits for that file.
+ask() {
+    local command=$1 reply=$2
+    is_running || die "Wallwright isn't running"
+    rm -f "$reply" # so an earlier answer can't pass for this one
+    send "$command"
+    for _ in $(seq 60); do
+        # Only a file we own: /tmp is shared with other users.
+        [ -s "$reply" ] && [ -O "$reply" ] && return 0
+        sleep 0.05
+    done
+    die "no reply to '$command'"
+}
+
+# A newline would be read by the app as the start of another command.
+one_line() {
+    case $1 in *$'\n'*) bad_usage "that can't contain a line break" ;; esac
+}
+
+command=${1:-help}
+[ $# -gt 0 ] && shift
+
+case $command in
+    help|-h|--help) usage ;;
+    pause|resume|toggle|mute|unmute|togglemute|next|prev|pin|clearcache|quit)
+        [ $# -eq 0 ] || bad_usage "'$command' takes nothing after it"
+        send "$command" ;;
+    clock)
+        [ $# -eq 0 ] || bad_usage "'clock' takes nothing after it"
+        send toggleclock ;;
+    volume)
+        [ $# -eq 1 ] && [[ $1 =~ ^[0-9]{1,3}$ ]] && [ "$((10#$1))" -le 100 ] \
+            || bad_usage "'volume' needs a number from 0 to 100"
+        send "volume $((10#$1))" ;;
+    clock-align)
+        case ${1-}:$# in
+            left:1|center:1|right:1) send "clockalignment $1" ;;
+            *) bad_usage "'clock-align' needs left, center or right" ;;
+        esac ;;
+    status|palette)
+        [ $# -eq 0 ] || bad_usage "'$command' takes nothing after it"
+        if [ "$command" = status ]; then reply=$status_file; else reply=$palette_file; fi
+        ask "$command" "$reply"
+        cat "$reply"
+        echo ;;
+    apply)
+        query="$*"
+        [ -n "$query" ] || bad_usage "'apply' needs part of a wallpaper title"
+        one_line "$query"
+        send "apply $query"
+        # The app says nothing when no title matches, so read back what's showing now.
+        ask status "$status_file"
+        title=$(plutil -extract title raw -o - "$status_file") || die "couldn't read the reply"
+        printf '%s\n' "$title" | grep -qiF -- "$query" || die "no wallpaper title contains '$query'"
+        echo "Applied: $title" ;;
+    import)
+        [ $# -eq 1 ] && [ -n "$1" ] || bad_usage "'import' needs one file (quote names with spaces)"
+        file=$1
+        case $file in /*) ;; *) file="$PWD/$file" ;; esac # the app runs in a different folder
+        one_line "$file"
+        [ -f "$file" ] || die "no such file: $1"
+        send "import $file"
+        echo "Sent to Wallwright. It appears in the library if the import succeeds." ;;
+    *) bad_usage "unknown command '$command'" ;;
+esac

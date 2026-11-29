@@ -21,6 +21,8 @@ All notable changes to Wallwright are documented here. Format follows
   the general setting, it affects the desktop, not the lock screen.
 - New named-pipe commands: `status`, `palette`, `apply <title>`, `import <path>`, `toggle` and
   `togglemute`.
+- A `wallwright` command-line script (`scripts/wallwright`) for those commands. It doesn't hang
+  when the app isn't running, checks its input and prints replies.
 - An optional `~/.config/wallwright/on_change.sh` script, run when the wallpaper changes with
   `--file`, `--dominant-hex`, `--accent-hex` and `--is-dark`. The color arguments are left out
   if the preview can't be read.

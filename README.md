@@ -94,6 +94,18 @@ echo "next" > /tmp/wallwright-$(id -u).pipe
 Writing to the pipe waits until something reads it, so check that the app is running first
 (`pgrep -x Wallwright`).
 
+The [`wallwright`](scripts/wallwright) script in this repository does that for you. It stops with
+a message instead of hanging, rejects commands the app would ignore, says when `apply` matches
+nothing, and prints the `status` and `palette` replies. Link it from a folder on your `PATH`,
+for example (from the repository folder):
+
+```sh
+mkdir -p ~/.local/bin && ln -s "$PWD/scripts/wallwright" ~/.local/bin/wallwright
+```
+
+Then run `wallwright next`, `wallwright status`, or `wallwright help` for the full list. In the
+script, `toggleclock` is `clock` and `clockalignment` is `clock-align`.
+
 To react to wallpaper changes, put an executable script at `~/.config/wallwright/on_change.sh`.
 It receives `--file <path>`, then `--dominant-hex <#RRGGBB>`, `--accent-hex <#RRGGBB>` and
 `--is-dark <true|false>` (left out if the preview can't be read), and is stopped if it runs for
