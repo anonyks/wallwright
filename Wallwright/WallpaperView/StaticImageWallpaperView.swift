@@ -72,8 +72,7 @@ struct StaticImageWallpaperView: NSViewRepresentable {
         } else if let screen {
             // Decoded at the screen's own native pixel resolution, not the source's — confirmed
             // live (2026-08-09) an 8K (7652x4073) wallpaper source was decoding to a ~119MB
-            // IOSurface on a screen that physically only shows 3024x1964 pixels. Same fix as
-            // `VideoWallpaperViewModel`'s `preferredMaximumResolution` cap already does for video.
+            // IOSurface on a screen that physically only shows 3024x1964 pixels.
             DispatchQueue.global(qos: .userInitiated).async { [weak view, weak coordinator] in
                 let cgImage = ThumbnailDownsampler.decodedForScreen(at: url, screen: screen)
                 DispatchQueue.main.async {

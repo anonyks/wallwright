@@ -60,7 +60,6 @@ class VideoWallpaperViewModel: ObservableObject {
         // new wallpaper applied a stale intermediate rate instead of the one actually set.
         applyRateToPlayers(AppDelegate.shared.wallpaperViewModel.playRate)
         self.audioPlayer.volume = self.effectiveVolume
-        applyBatteryMode()
     }
 
     /// Builds a fresh video-only/audio-only item pair from `currentWallpaper`'s file and swaps
@@ -352,53 +351,6 @@ class VideoWallpaperViewModel: ObservableObject {
         }
     }
 
-    private var isOnBattery = false {
-        didSet { applyBatteryMode() }
-    }
-
-    /// Caps decode resolution on battery power — meaningfully less GPU/CPU work per frame for a
-    /// background wallpaper that's never the focus of attention anyway. `preferredPeakBitRate`
-    /// used to be set alongside this, but it's an HTTP Live Streaming adaptive-bitrate hint —
-    /// AVFoundation only consults it when choosing between multiple bitrate variants of a
-    /// *streamed* asset, which never applies here since every wallpaper is a plain local file with
-    /// exactly one bitrate to begin with. It was silently doing nothing; removed rather than left
-    /// in place implying a battery saving that wasn't real.
-    ///
-    /// Plugged in previously meant fully uncapped (`.zero`) — decoding at the *source file's*
-    /// native resolution regardless of what the actual screen can display. Confirmed live
-    /// (2026-08-08): this Mac's built-in display is 3024×1964, not 4K, so a 3840×2160 wallpaper was
-    /// being decoded at ~40% more pixels than could ever actually be shown, every frame, all the
-    /// time, not just on battery. Now always capped to the real screen's native pixel resolution
-    /// (accounting for Retina backing scale); the on-battery path caps further to 1080p on top of
-    /// that. Neither path reduces visible quality — pixels beyond what the screen can show were
-    /// always imperceptible, just decoded and buffered for nothing.
-    private func applyBatteryMode() {
-        let native = nativeScreenResolution()
-        let cap: CGSize
-        if isOnBattery {
-            let batteryCeiling = CGSize(width: 1920, height: 1080)
-            cap = CGSize(
-                width: min(native?.width ?? batteryCeiling.width, batteryCeiling.width),
-                height: min(native?.height ?? batteryCeiling.height, batteryCeiling.height)
-            )
-        } else {
-            cap = native ?? .zero
-        }
-        player.currentItem?.preferredMaximumResolution = cap
-    }
-
-    /// This wallpaper's actual screen, by pixel resolution (native size × Retina backing scale) —
-    /// decoding beyond this is pure waste, nothing can display more pixels than the screen has.
-    /// `nil` if the screen can't currently be resolved (e.g. mid display-reconfiguration), in which
-    /// case callers fall back to uncapped rather than guessing a wrong resolution.
-    private func nativeScreenResolution() -> CGSize? {
-        guard let screen = NSScreen.screens.first(where: { WallpaperViewModel.screenId(for: $0) == screenId }) else {
-            return nil
-        }
-        let scale = screen.backingScaleFactor
-        return CGSize(width: screen.frame.width * scale, height: screen.frame.height * scale)
-    }
-
     /// Seeks `player` to `project.thumbnailTimestamp` once its item is ready to play, but ONLY
     /// when the wallpaper is starting already paused (e.g. the "pause on battery" policy) — left
     /// alone otherwise, so a normally-playing wallpaper still starts from time 0 as always.
@@ -632,11 +584,6 @@ class VideoWallpaperViewModel: ObservableObject {
         // `applyRateToPlayers(AppDelegate.shared.wallpaperViewModel.playRate)`.
         NotificationCenter.default.addObserver(self, selector: #selector(screenDidLock), name: LockScreenSync.screenDidLockNotification, object: nil)
 
-        isOnBattery = BatteryMonitor.shared.isOnBattery
-        applyBatteryMode()
-        BatteryMonitor.shared.startIfNeeded()
-        NotificationCenter.default.addObserver(self, selector: #selector(powerSourceDidChange), name: BatteryMonitor.powerSourceDidChange, object: nil)
-
         // Directly observe playRate/playVolume changes from the shared WallpaperViewModel
         let wvm = AppDelegate.shared.wallpaperViewModel
         wvm.$playRate
@@ -688,7 +635,6 @@ class VideoWallpaperViewModel: ObservableObject {
         swapInFreshItems()
         applyRateToPlayers(playRate)
         self.audioPlayer.volume = self.effectiveVolume
-        applyBatteryMode()
     }
 
     deinit {
@@ -774,10 +720,6 @@ class VideoWallpaperViewModel: ObservableObject {
     @objc func screenDidLock(_ notification: Notification) {
         WWLog.playback.notice("[\(self.screenId, privacy: .public)] screenDidLock fired")
         applyRateToPlayers(0)
-    }
-
-    @objc private func powerSourceDidChange(_ notification: Notification) {
-        isOnBattery = BatteryMonitor.shared.isOnBattery
     }
 
     /// Fires on `LockScreenSync.screenDidUnlockNotification` — the reliable ground-truth signal

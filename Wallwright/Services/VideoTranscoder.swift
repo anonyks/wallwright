@@ -101,13 +101,11 @@ enum VideoTranscoder {
         // untouched here whenever its codec/container were already fine — the resolution cap below
         // only ever applied to a source that needed a codec re-encode anyway. Confirmed live
         // (2026-10-11) via Apple's own documentation that `AVPlayerItem.preferredMaximumResolution`
-        // (what `VideoWallpaperViewModel.applyBatteryMode` relies on to cap *playback* decode
-        // resolution) "only applies to HTTP Live Streaming assets" — it silently does nothing for
-        // the plain local MP4/MOV files every wallpaper here actually is, so an oversized source's
-        // real resolution was never actually being capped anywhere, at import or at playback. This
-        // is the only place that can actually work: forcing the same scale-down `convert(reencode:
-        // true)` already does for an incompatible codec, even when the codec itself is already
-        // fine.
+        // "only applies to HTTP Live Streaming assets" — it silently does nothing for the plain
+        // local MP4/MOV files every wallpaper here actually is. The player's use of it was removed
+        // after measuring that on 2026-11-28 (a 640x360 limit still decoded 3840x2160), so don't
+        // add it back. Scaling down here, at import, works: the same `convert(reencode: true)`
+        // used for an incompatible codec, even when the codec itself is already fine.
         let exceedsMaxResolution = sourceInfo.width > maxWidth || sourceInfo.height > maxHeight
         guard !(isNativeContainer && isCompatibleCodec && !exceedsMaxResolution) else { return (source, nil) }
 

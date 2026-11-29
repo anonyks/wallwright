@@ -38,11 +38,9 @@ enum ThumbnailDownsampler {
 
     /// For rendering a static image wallpaper on an actual screen — not a thumbnail, so this
     /// intentionally decodes much larger than `maxDimension`, capped to the screen's own native
-    /// pixel resolution rather than an arbitrary small size. Mirrors
-    /// `VideoWallpaperViewModel.nativeScreenResolution()`'s reasoning for video: a Retina MacBook
-    /// screen tops out around 3-4K native pixels, so decoding an 8K+ source wallpaper at its full
-    /// resolution burns real memory and CPU on detail the screen physically cannot display, exactly
-    /// the same waste `preferredMaximumResolution` already prevents for video.
+    /// pixel resolution rather than an arbitrary small size. A Retina MacBook screen tops out
+    /// around 3-4K native pixels, so decoding an 8K+ source wallpaper at its full resolution burns
+    /// real memory and CPU on detail the screen physically cannot display.
     static func decodedForScreen(at url: URL, screen: NSScreen) -> CGImage? {
         let scale = screen.backingScaleFactor
         let maxPixels = max(screen.frame.width, screen.frame.height) * scale
