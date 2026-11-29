@@ -34,6 +34,8 @@ All notable changes to Wallwright are documented here. Format follows
 - The lock screen plays video at its own frame rate, up to 60 fps on power and 30 fps on
   battery, instead of a fixed 12 fps. It pauses while the display is asleep.
 - The lock screen extension creates its video player only while the screen is locked.
+- Video wallpapers no longer pause on the last frame each time they loop. This was most
+  noticeable on 4K video.
 - The library interface is kept in memory only while its window is in use. In testing this
   lowered the app's memory footprint at launch from about 160 MB to about 76 MB.
 

@@ -20,7 +20,7 @@ class VideoWallpaperViewModel: ObservableObject {
             // rebuilt it again on every intermediate selection, most of which get superseded within
             // milliseconds — wasted decode setup, and a plausible match for a live report
             // (2026-08-04) of a bright white "glare" appearing specifically during rapid switching:
-            // `replaceCurrentItem` called again before the previous item ever produced a frame can
+            // a new load started before the previous one ever produced a frame can
             // leave the video layer briefly blank, and the (separately confirmed legitimate) native
             // menu-bar-reveal blur would then be blurring that blank frame instead of real video
             // content. Debouncing so only the final selection in a rapid burst actually rebuilds
@@ -50,9 +50,9 @@ class VideoWallpaperViewModel: ObservableObject {
         didRetryCurrentItemAfterFailure = false
         swapInFreshItems()
         applyVideoFit()
-        // Force-apply rate and volume — replaceCurrentItem resets both players to paused.
+        // Force-apply rate and volume — a freshly loaded player starts out paused.
         // Reads `AppDelegate.shared.wallpaperViewModel.playRate` (the global source of truth), not
-        // `self.playRate` — same stale-mirror race documented on `seedInitialFrameIfStartingPaused`
+        // `self.playRate` — same stale-mirror race documented on `prepareFirstItem`
         // above: `VideoWallpaperView.updateNSView` assigns `viewModel.currentWallpaper` before it
         // reassigns `viewModel.playRate` in the same call, so `self.playRate` can still hold a
         // value from before the most recent slider/rate change at the exact moment this fires.
@@ -62,13 +62,13 @@ class VideoWallpaperViewModel: ObservableObject {
         self.audioPlayer.volume = self.effectiveVolume
     }
 
-    /// Builds a fresh video-only/audio-only item pair from `currentWallpaper`'s file and swaps
-    /// them into `player`/`audioPlayer`, wiring up the end-of-play and playback-failure observers.
-    /// Shared by the normal wallpaper-change path above and `retryAfterPlaybackFailure()` below —
-    /// deliberately does NOT touch `didRetryCurrentItemAfterFailure` itself, since a retry needs
-    /// this same swap without resetting the guard that bounds it to one attempt.
-    @discardableResult
-    private func swapInFreshItems() -> AVPlayerItem {
+    /// Builds a fresh video-only/audio-only item pair from `currentWallpaper`'s file and loads
+    /// them into `videoLoop`/`audioPlayer`. The one way anything gets loaded: the first wallpaper,
+    /// a switch, `retryAfterPlaybackFailure()` and a rebuild after a stop. Deliberately does NOT
+    /// touch `didRetryCurrentItemAfterFailure` itself, since a retry needs this same load without
+    /// resetting the guard that bounds it to one attempt. `onReady` runs once, with the first copy
+    /// of the video that's ready to play.
+    private func swapInFreshItems(onReady: ((AVPlayerItem) -> Void)? = nil) {
         // Explicit autorelease pool around the whole swap — confirmed live (2026-08-08) that
         // repeated wallpaper switches leave the process's resting footprint permanently elevated
         // even after the old item is replaced (a single switch measured a ~500MB transient spike,
@@ -78,34 +78,31 @@ class VideoWallpaperViewModel: ObservableObject {
         // for the audio-only player every single switch is a lot of churn to leave for the run
         // loop's own pool to drain on its own schedule. Forcing it to drain deterministically right
         // here, instead of waiting, is a real, standard mitigation for exactly this pattern.
-        var builtItem: AVPlayerItem!
         autoreleasepool {
-            // Remove observer for old item before replacing
-            if let oldItem = self.player.currentItem {
-                NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: oldItem)
-            }
-            let url = currentWallpaper.wallpaperDirectory.appending(path: currentWallpaper.project.file)
+            let project = currentWallpaper.project
+            let url = currentWallpaper.wallpaperDirectory.appending(path: project.file)
             // One shared `AVURLAsset`, not one built independently inside each of `videoOnlyItem`/
             // `audioOnlyItem` — each construction opens the file and parses its container/track
             // metadata (MP4 atoms, track descriptors) from scratch, so building two for the exact
             // same URL back-to-back on every wallpaper switch was doing that parse work twice for
             // nothing. Both builders read tracks off whichever asset they're handed either way.
             let asset = AVURLAsset(url: url)
-            let newItem = Self.videoOnlyItem(asset: asset)
+            let videoTemplate = Self.videoOnlyItem(asset: asset)
             let newAudioItem = Self.audioOnlyItem(asset: asset)
-            Self.capForwardBuffering(newItem, newAudioItem)
-            Self.applyTrimEnd(project: currentWallpaper.project, to: newItem, newAudioItem)
-            self.player.replaceCurrentItem(with: newItem)
-            seedInitialFrameIfStartingPaused(project: currentWallpaper.project, item: newItem)
-            seedTrimStartIfNeeded(project: currentWallpaper.project, item: newItem)
-            NotificationCenter.default.addObserver(self, selector: #selector(playerDidFinishPlaying(_:)), name: .AVPlayerItemDidPlayToEndTime, object: newItem)
+            Self.capForwardBuffering(videoTemplate, newAudioItem)
+            // The trim, checked once and used for both players: the looper repeats this range of
+            // the video, and the audio is cut off and restarted at the same points.
+            let loopRange = VideoLoop.range(trimStart: project.trimStart, trimEnd: project.trimEnd, duration: asset.duration)
+            loopStart = loopRange.isValid ? loopRange.start : .zero
+            if loopRange.isValid { newAudioItem.forwardPlaybackEndTime = loopRange.end }
+            isHoldingForNextWallpaper = false
+
+            videoLoop.start(template: videoTemplate, range: loopRange)
             // `nil`, not `newAudioItem`, for a non-driving screen — see `isDrivingScreen`'s own doc
             // comment for why attaching-then-muting isn't enough to actually avoid the decode cost.
             self.audioPlayer.replaceCurrentItem(with: isDrivingScreen ? newAudioItem : nil)
-            observeForPlaybackFailure(item: newItem)
-            builtItem = newItem
+            prepareFirstItem(project: project, onReady: onReady)
         }
-        return builtItem
     }
 
     /// Guards against retrying a failed item forever if the file is genuinely unplayable (e.g.
@@ -115,11 +112,6 @@ class VideoWallpaperViewModel: ObservableObject {
     /// permanently broken one. Reset only when the wallpaper actually changes (in
     /// `applyCurrentWallpaperChange`/`init`), never by the retry itself.
     private var didRetryCurrentItemAfterFailure = false
-
-    /// Cancels/replaces itself automatically when reassigned, same pattern as
-    /// `pendingFrameSeekCancellable` — a status observer from a superseded item should never fire
-    /// after a newer item replaces it.
-    private var itemStatusCancellable: AnyCancellable?
 
     /// Posted once per screen, the first time that screen's very first wallpaper item produces a
     /// real decoded frame — `AppDelegate.setWallpaperWindows` waits for this (with a timeout
@@ -167,28 +159,22 @@ class VideoWallpaperViewModel: ObservableObject {
 
     /// `.readyToPlay` only means the item COULD start — it says nothing about a later failure. A
     /// corrupt read, a dropped external/network volume, or the file being deleted out from under
-    /// the player mid-playback all surface as a `.status` transition to `.failed`, and until this
-    /// fix nothing observed that at all: the desktop would just silently freeze on whatever frame
-    /// was last decoded, with nothing in the player's own state to explain why and no attempt to
-    /// recover — the exact class of gap a deep dive into a sibling macOS wallpaper engine's own
-    /// renderer-crash handling (2026-09-02) surfaced as unaddressed there too.
-    private func observeForPlaybackFailure(item: AVPlayerItem) {
-        itemStatusCancellable = item.publisher(for: \.status)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in
-                guard let self, status == .failed, self.player.currentItem === item else { return }
-                let reason = item.error?.localizedDescription ?? "unknown"
-                guard !self.didRetryCurrentItemAfterFailure else {
-                    WWLog.playback.error("[\(self.screenId, privacy: .public)] wallpaper item failed again after retry (\(reason, privacy: .public)) — giving up, desktop stays on last good frame")
-                    return
-                }
-                WWLog.playback.error("[\(self.screenId, privacy: .public)] wallpaper item failed (\(reason, privacy: .public)) — retrying once")
-                self.didRetryCurrentItemAfterFailure = true
-                self.retryAfterPlaybackFailure()
-            }
+    /// the player mid-playback all surface as a failure, and until this was handled the desktop
+    /// would just silently freeze on whatever frame was last decoded, with nothing in the player's
+    /// own state to explain why and no attempt to recover — the exact class of gap a deep dive into
+    /// a sibling macOS wallpaper engine's own renderer-crash handling (2026-09-02) surfaced as
+    /// unaddressed there too.
+    private func playbackDidFail(_ reason: String) {
+        guard !didRetryCurrentItemAfterFailure else {
+            WWLog.playback.error("[\(self.screenId, privacy: .public)] wallpaper item failed again after retry (\(reason, privacy: .public)) — giving up, desktop stays on last good frame")
+            return
+        }
+        WWLog.playback.error("[\(self.screenId, privacy: .public)] wallpaper item failed (\(reason, privacy: .public)) — retrying once")
+        didRetryCurrentItemAfterFailure = true
+        retryAfterPlaybackFailure()
     }
 
-    /// The recovery half of `observeForPlaybackFailure` — rebuilds the same wallpaper's items and
+    /// The recovery half of `playbackDidFail` — rebuilds the same wallpaper's items and
     /// swaps them back in. Uses `self.playRate`, not the global mirror `applyCurrentWallpaperChange`
     /// reads: this isn't a wallpaper switch racing a rate change, just recovering the one already
     /// playing, so the local value is already correct.
@@ -338,72 +324,31 @@ class VideoWallpaperViewModel: ObservableObject {
         }
     }
 
-    /// Bounds a fresh pair of items to `project.trimEnd` (if set) — this is what makes
-    /// `AVPlayerItemDidPlayToEndTime` fire at the trim point instead of the file's real end. Set on
-    /// both the video and audio items so audio can't drift past the cut point before the next
-    /// loop-restart resyncs it. A no-op (whole file plays) when `trimEnd` is nil, same as before
-    /// trimming existed.
-    private static func applyTrimEnd(project: WEProject, to items: AVPlayerItem...) {
-        guard let trimEnd = project.trimEnd, trimEnd > 0 else { return }
-        let end = CMTime(seconds: trimEnd, preferredTimescale: 600)
-        for item in items {
-            item.forwardPlaybackEndTime = end
-        }
-    }
-
-    /// Seeks `player` to `project.thumbnailTimestamp` once its item is ready to play, but ONLY
-    /// when the wallpaper is starting already paused (e.g. the "pause on battery" policy) — left
-    /// alone otherwise, so a normally-playing wallpaper still starts from time 0 as always.
-    /// Deliberately reads `AppDelegate.shared.wallpaperViewModel.playRate` (the global source of
-    /// truth) rather than `self.playRate`: `VideoWallpaperView.updateNSView` assigns
-    /// `viewModel.currentWallpaper` (triggering this) before it reassigns `viewModel.playRate` in
-    /// the same call, so `self.playRate` can still hold the outgoing wallpaper's stale value at
-    /// the exact moment this fires. Called only from `init` and `currentWallpaper`'s `didSet` —
-    /// never from `playRate`'s own `didSet` — so a manual pause mid-playback never jumps the frame.
-    private func seedInitialFrameIfStartingPaused(project: WEProject, item: AVPlayerItem) {
-        guard AppDelegate.shared.wallpaperViewModel.playRate == 0,
-              let timestamp = project.thumbnailTimestamp, timestamp > 0
-        else {
-            pendingFrameSeekCancellable = nil
-            return
-        }
-
-        let target = CMTime(seconds: timestamp, preferredTimescale: 600)
-        pendingFrameSeekCancellable = item.publisher(for: \.status)
-            .receive(on: DispatchQueue.main)
-            .filter { $0 == .readyToPlay }
-            .first()
-            .sink { [weak self] _ in
-                guard let self, self.player.currentItem === item else { return }
-                self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    /// What happens once the first copy of a newly loaded video is ready to play.
+    ///
+    /// Seeks to `project.thumbnailTimestamp`, but ONLY when the wallpaper was loaded while paused
+    /// (e.g. the "pause on battery" policy) — a normally playing wallpaper starts at the start of
+    /// its trim, which the looper already does. Deliberately reads
+    /// `AppDelegate.shared.wallpaperViewModel.playRate` (the global source of truth) rather than
+    /// `self.playRate`: `VideoWallpaperView.updateNSView` assigns `viewModel.currentWallpaper`
+    /// (triggering a load) before it reassigns `viewModel.playRate` in the same call, so
+    /// `self.playRate` can still hold the outgoing wallpaper's stale value at that moment. Part of
+    /// loading only, never of `playRate`'s own `didSet`, so a manual pause mid-playback never
+    /// jumps the frame.
+    private func prepareFirstItem(project: WEProject, onReady: ((AVPlayerItem) -> Void)?) {
+        let chosenFrame: Double? = AppDelegate.shared.wallpaperViewModel.playRate == 0
+            ? project.thumbnailTimestamp.flatMap { $0 > 0 ? $0 : nil }
+            : nil
+        videoLoop.onFirstItemReady { [weak self] item in
+            guard let self else { return }
+            if let chosenFrame {
+                self.player.seek(to: CMTime(seconds: chosenFrame, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
-    }
-
-    /// Seeks to `project.trimStart` once the item is ready — the starting-position half of
-    /// trimming (`applyTrimEnd` above is the bound-the-end half). Skipped when starting already
-    /// paused with a `thumbnailTimestamp` set: that case keeps owning "what frame to freeze on,"
-    /// unchanged; trim's start otherwise governs where a *playing* wallpaper begins. Called
-    /// alongside `seedInitialFrameIfStartingPaused` from `init` and `currentWallpaper`'s `didSet`.
-    private func seedTrimStartIfNeeded(project: WEProject, item: AVPlayerItem) {
-        let startingPausedWithChosenFrame = AppDelegate.shared.wallpaperViewModel.playRate == 0
-            && project.thumbnailTimestamp != nil
-        guard !startingPausedWithChosenFrame,
-              let trimStart = project.trimStart, trimStart > 0
-        else {
-            pendingTrimSeekCancellable = nil
-            return
-        }
-
-        let target = CMTime(seconds: trimStart, preferredTimescale: 600)
-        pendingTrimSeekCancellable = item.publisher(for: \.status)
-            .receive(on: DispatchQueue.main)
-            .filter { $0 == .readyToPlay }
-            .first()
-            .sink { [weak self] _ in
-                guard let self, self.player.currentItem === item else { return }
-                self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-                self.audioPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            if self.loopStart != .zero {
+                self.audioPlayer.seek(to: self.loopStart, toleranceBefore: .zero, toleranceAfter: .zero)
             }
+            onReady?(item)
+        }
     }
 
     var playRate: Float = 0 {
@@ -417,11 +362,11 @@ class VideoWallpaperViewModel: ObservableObject {
     /// decoding. Confirmed live (2026-10-11): two screens playing the same audio-enabled wallpaper
     /// produced real phasing/echo, not just redundant CoreAudio work. Only the one "driving" screen
     /// (`PlaylistViewModel.drivingScreenId` — same designation that already decides which screen's
-    /// `playerDidFinishPlaying` gets to advance a global playlist) is ever audible; every other
+    /// `videoDidLoop` gets to advance a global playlist) is ever audible; every other
     /// screen's own `audioPlayer` is always treated as volume 0. `rate = 0` alone (what the
     /// zero-volume handling just below does) does NOT release the underlying audio decode session
     /// — same lesson already confirmed live elsewhere in this file for `player`'s own video decoder
-    /// (see `teardownForStop`'s doc comment: only `replaceCurrentItem(with: nil)` actually
+    /// (see `teardownForStop`'s doc comment: only removing the item actually
     /// invalidates it, confirmed via `footprint`). So a non-driving screen's `audioPlayer` never
     /// gets a real `AVPlayerItem` attached in the first place — see every `audioPlayer
     /// .replaceCurrentItem`/`AVPlayer(playerItem:)` call site, all gated on `isDrivingScreen` now —
@@ -465,12 +410,21 @@ class VideoWallpaperViewModel: ObservableObject {
     /// wallpaper's audio decoder can't be silently reawakened by an unrelated pause/resume, loop
     /// restart, sleep/wake, or occlusion-change event that has nothing to do with volume.
     private func applyRateToPlayers(_ rate: Float) {
+        let rate = isHoldingForNextWallpaper ? 0 : rate
         Self.apply(rate: rate, to: player)
         Self.apply(rate: effectiveVolume > 0 ? rate : 0, to: audioPlayer)
     }
 
+    /// Set when the playlist moves on at the end of a pass. The looper has already begun the next
+    /// pass by then, and the new wallpaper takes a moment to load, so the video is held still
+    /// instead of starting over. Anything that re-applies the rate meanwhile has to respect it.
+    private var isHoldingForNextWallpaper = false
+
+    private let videoLoop = VideoLoop()
+
     /// Muted always — this player exists purely for visual rendering now. See `audioPlayer`.
-    var player = AVPlayer()
+    /// Its items are the looper's copies, which change on every pass.
+    var player: AVPlayer { videoLoop.player }
 
     /// A second, fully independent player for the same file, with no `AVPlayerLayer`/`AVPlayerView`
     /// ever attached to it — this is what actually produces sound now, not `player`.
@@ -491,14 +445,8 @@ class VideoWallpaperViewModel: ObservableObject {
     /// since the NSView, not this view model, owns the lifetime.
     weak var playerView: AVPlayerView?
 
-    /// Cancels/replaces itself automatically when reassigned — so a superseded seed-frame seek
-    /// from a prior wallpaper (if the user flips wallpapers quickly) never lands after a newer
-    /// item replaces it. See `seedInitialFrameIfStartingPaused`.
-    private var pendingFrameSeekCancellable: AnyCancellable?
-
-    /// Same cancel/replace-on-reassignment behavior as `pendingFrameSeekCancellable`, for the trim
-    /// start seek. See `seedTrimStartIfNeeded`.
-    private var pendingTrimSeekCancellable: AnyCancellable?
+    /// Where the video and audio start again: the start of the trim, or of the file.
+    private var loopStart = CMTime.zero
 
     /// Debounces `reattachPlayerLayer` — `systemDidWake` and `screenDidUnlock` both call it, and on
     /// a real lock/sleep/wake/unlock cycle both notifications fire (confirmed live, 2026-08-21: a
@@ -508,7 +456,7 @@ class VideoWallpaperViewModel: ObservableObject {
     /// pure waste.
     private var lastReattachAt = Date.distantPast
 
-    /// Which screen this instance renders for — needed so `playerDidFinishPlaying` can tell
+    /// Which screen this instance renders for — needed so `videoDidLoop` can tell
     /// whether it's the one "driving" screen a global playlist advance should be decided from
     /// (see `PlaylistViewModel.drivingScreenId`), rather than every screen independently deciding.
     let screenId: String
@@ -516,34 +464,9 @@ class VideoWallpaperViewModel: ObservableObject {
     init(wallpaper currentWallpaper: WEWallpaper, screenId: String) {
         self.screenId = screenId
         self.currentWallpaper = currentWallpaper
-        let url = currentWallpaper.wallpaperDirectory.appending(path: currentWallpaper.project.file)
-        // `videoOnlyItem`, not a plain `AVPlayer(url:)` — see its own doc comment. Building
-        // straight from the file URL here (init only runs once, for the very first wallpaper
-        // shown on this screen at launch) reintroduced the exact double-audio-decode bug already
-        // fixed in `applyCurrentWallpaperChange` for every subsequent wallpaper switch — confirmed
-        // live (2026-08-31) this was a second, separate construction path for the same player.
-        // One shared `AVURLAsset` for both builders — see `swapInFreshItems`'s identical comment.
-        let initialAsset = AVURLAsset(url: url)
-        let initialItem = Self.videoOnlyItem(asset: initialAsset)
-        let initialAudioItem = Self.audioOnlyItem(asset: initialAsset)
-        Self.capForwardBuffering(initialItem, initialAudioItem)
-        self.player = AVPlayer(playerItem: initialItem)
         self.player.isMuted = true
-        // `nil`, not `initialAudioItem`, for a non-driving screen — see `isDrivingScreen`'s own doc
-        // comment. `screenId` is already set (just above, at the top of this initializer) by the
-        // time this reads it.
-        self.audioPlayer = AVPlayer(playerItem: isDrivingScreen ? initialAudioItem : nil)
-        if let item = self.player.currentItem {
-            if let audioItem = self.audioPlayer.currentItem {
-                Self.applyTrimEnd(project: currentWallpaper.project, to: item, audioItem)
-            } else {
-                Self.applyTrimEnd(project: currentWallpaper.project, to: item)
-            }
-            seedInitialFrameIfStartingPaused(project: currentWallpaper.project, item: item)
-            seedTrimStartIfNeeded(project: currentWallpaper.project, item: item)
-            observeForPlaybackFailure(item: item)
-            observeFirstFrameReady(item: item, screenId: screenId)
-        }
+        videoLoop.onLoop = { [weak self] in self?.videoDidLoop() }
+        videoLoop.onFailure = { [weak self] reason in self?.playbackDidFail(reason) }
         // `preventsDisplaySleepDuringVideoPlayback` defaults to true on macOS — AVFoundation
         // treats an actively-playing video as something the user is watching and wants the
         // display kept awake for. A wallpaper plays continuously by design, so left at the
@@ -558,7 +481,11 @@ class VideoWallpaperViewModel: ObservableObject {
         // is what produces a one-frame black flash right at a loop boundary or after a pause.
         self.player.automaticallyWaitsToMinimizeStalling = false
         self.audioPlayer.automaticallyWaitsToMinimizeStalling = false
-        NotificationCenter.default.addObserver(self, selector: #selector(playerDidFinishPlaying(_:)), name: .AVPlayerItemDidPlayToEndTime, object: self.player.currentItem)
+        // After the player settings above, so the first load starts with them. The first frame is
+        // only watched for here: on a later switch the window is already visible.
+        swapInFreshItems { [weak self] item in
+            self?.observeFirstFrameReady(item: item, screenId: screenId)
+        }
         // Paired with screensDidSleep, not willSleep/didWake (system-sleep-only notifications) —
         // screensDidSleep also fires for plain display-idle-sleep with the system still fully
         // awake (e.g. "prevent sleep when display is off" while plugged in), which is common and
@@ -609,29 +536,23 @@ class VideoWallpaperViewModel: ObservableObject {
             .store(in: &cancellables)
     }
 
-    /// Releases both players' `AVPlayerItem`s entirely — `replaceCurrentItem(with: nil)` is what
-    /// actually invalidates the underlying `VTDecompressionSession` and lets `VTDecoderXPCService`
-    /// drop its buffer pool, confirmed live via `footprint` on the real decoder process (114MB for
-    /// the video item, freed on teardown). Idempotent: a no-op if already torn down (multiple
-    /// `.stop` policies can each set `isStopped = true` independently).
+    /// Releases every video and audio item — removing them is what actually invalidates the
+    /// underlying `VTDecompressionSession` and lets `VTDecoderXPCService` drop its buffer pool,
+    /// confirmed live via `footprint` on the real decoder process (114MB for the video item, freed
+    /// on teardown). Idempotent: a no-op if already torn down (multiple `.stop` policies can each
+    /// set `isStopped = true` independently).
     private func teardownForStop() {
-        guard player.currentItem != nil || audioPlayer.currentItem != nil else { return }
-        if let oldItem = player.currentItem {
-            NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: oldItem)
-        }
-        itemStatusCancellable = nil
-        pendingFrameSeekCancellable = nil
-        pendingTrimSeekCancellable = nil
-        player.replaceCurrentItem(with: nil)
+        guard videoLoop.isLoaded || audioPlayer.currentItem != nil else { return }
+        videoLoop.stop()
         audioPlayer.replaceCurrentItem(with: nil)
     }
 
-    /// The inverse of `teardownForStop()` — rebuilds fresh items from `currentWallpaper` via the
-    /// same `swapInFreshItems()` every normal wallpaper switch already uses, so this gets the exact
-    /// same observer wiring/trim/battery-cap handling a switch does, not a second, parallel path to
-    /// keep in sync. Idempotent: a no-op if playback was never actually torn down.
+    /// The inverse of `teardownForStop()` — reloads `currentWallpaper` through the same
+    /// `swapInFreshItems()` every normal wallpaper switch already uses, so this gets the same
+    /// trim and observer setup a switch does, not a second, parallel path to keep in sync.
+    /// Idempotent: a no-op if playback was never actually torn down.
     private func rebuildAfterStop() {
-        guard player.currentItem == nil else { return }
+        guard !videoLoop.isLoaded else { return }
         swapInFreshItems()
         applyRateToPlayers(playRate)
         self.audioPlayer.volume = self.effectiveVolume
@@ -641,65 +562,56 @@ class VideoWallpaperViewModel: ObservableObject {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         readinessTimer?.invalidate()
-        // `replaceCurrentItem(with: nil)` is what actually invalidates the underlying
-        // `VTDecompressionSession` — see `teardownForStop()`'s own doc comment (confirmed live via
-        // `footprint`: 114MB freed for the video item). Deallocating this instance without it (e.g.
+        // Removing the items is what actually invalidates the underlying `VTDecompressionSession`
+        // — see `teardownForStop()`'s own doc comment. Deallocating this instance without it (e.g.
         // `AppDelegate.rebuildWallpaperWindows()` tearing down old windows on a display change)
         // wasn't releasing the decoder session as reliably.
-        player.replaceCurrentItem(with: nil)
+        videoLoop.stop()
         audioPlayer.replaceCurrentItem(with: nil)
     }
 
-    @objc private func playerDidFinishPlaying(_ notification: Notification) {
+    /// The video finished a pass and the looper has begun the next one.
+    private func videoDidLoop() {
         // Only the one "driving" screen (see PlaylistViewModel.drivingScreenId) gets to decide
-        // whether a global playlist advance happens here — every other screen just falls through
-        // to its normal loop below, and picks up the new wallpaper on the next SwiftUI update once
+        // whether a global playlist advance happens here — every other screen just keeps looping,
+        // and picks up the new wallpaper on the next SwiftUI update once
         // WallpaperViewModel.wallpapers actually changes (same path any other wallpaper change
-        // already takes). If it DOES advance, a new wallpaper is already on its way in via
-        // `currentWallpaper`'s own didSet, so skip re-looping this now-stale item entirely.
+        // already takes).
         let isDriving = screenId == AppDelegate.shared.playlistViewModel.drivingScreenId
         if isDriving, AppDelegate.shared.playlistViewModel.mainScreenLoopEnded() {
+            holdForNextWallpaper()
             return
         }
 
-        // Replay video — driven off the video player's own end-of-play notification, since both
-        // items are the same source file and reach the end together; re-seek/restart the audio
-        // player alongside it to keep the two in sync each loop. Loops back to `trimStart` when
-        // set (the notification itself already fires at `trimEnd` instead of the file's real end,
-        // via `applyTrimEnd`'s `forwardPlaybackEndTime`) rather than always the file's actual start.
-        let restartTime = currentWallpaper.project.trimStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .zero
-        // Zero tolerance, same as the trim-start seed seek above — without it, AVFoundation is
-        // free to snap to the nearest keyframe instead of the exact requested time, which on a
-        // video with a multi-second keyframe interval means every loop restart visibly jumps
-        // forward a beat instead of landing exactly back at the start.
+        // The video needs nothing. The audio is a second player on its own item, which stops at
+        // its end, so it's sent back to the start each pass, which also keeps the two together.
+        // It then takes the video's rate as it is now, not the wanted rate: if the video has been
+        // paused meanwhile (lock, display sleep), the audio must stay paused too.
         //
-        // `player`/`audioPlayer` are two independently-seeking `AVPlayer`s (the audio track is
-        // played out-of-band from a second item on the same file — see this class's own header
-        // comment for why), and `seek(to:toleranceBefore:toleranceAfter:)` without a completion
-        // handler is asynchronous: it returns immediately, before the seek has actually landed.
-        // Calling `apply(rate:)` right after used to resume both players before either seek was
-        // guaranteed to have finished, and since video/audio decoders don't necessarily finish
-        // seeking in the same amount of time, that could resume one track a beat ahead of the
-        // other on every single loop restart. Waiting for both completion handlers before applying
-        // the rate guarantees playback only resumes once both tracks have actually landed on
-        // `restartTime` together.
-        let seekGroup = DispatchGroup()
-        seekGroup.enter()
-        self.player.seek(to: restartTime, toleranceBefore: .zero, toleranceAfter: .zero) { _ in seekGroup.leave() }
-        // `audioOnlyItem` builds a genuinely empty composition (zero tracks) when the file has no
-        // audio track at all — nothing for `audioPlayer` to ever decode. Checking the item's own
-        // tracks here rather than `currentWallpaper.project.hasAudio`: that field can be nil for a
-        // wallpaper imported before audio probing existed, or if probing failed, even when the file
-        // genuinely does have audio — trusting it would silently leave a real audio track un-resynced
-        // on loop restart instead of just skipping a no-op seek.
-        let hasAudioTrack = self.audioPlayer.currentItem?.asset.tracks(withMediaType: .audio).isEmpty == false
-        if hasAudioTrack {
-            seekGroup.enter()
-            self.audioPlayer.seek(to: restartTime, toleranceBefore: .zero, toleranceAfter: .zero) { _ in seekGroup.leave() }
+        // Checking the item's own tracks rather than `currentWallpaper.project.hasAudio`: that
+        // field can be nil for a wallpaper imported before audio probing existed, or if probing
+        // failed, even when the file genuinely does have audio. A silent wallpaper's item is an
+        // empty composition with nothing to restart.
+        guard let audioItem = audioPlayer.currentItem, !audioItem.asset.tracks(withMediaType: .audio).isEmpty else { return }
+        audioPlayer.seek(to: loopStart, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            DispatchQueue.main.async {
+                guard let self, finished, self.audioPlayer.currentItem === audioItem else { return }
+                Self.apply(rate: self.effectiveVolume > 0 ? self.player.rate : 0, to: self.audioPlayer)
+            }
         }
-        seekGroup.notify(queue: .main) { [weak self] in
-            guard let self else { return }
-            self.applyRateToPlayers(self.playRate)
+    }
+
+    private func holdForNextWallpaper() {
+        isHoldingForNextWallpaper = true
+        applyRateToPlayers(0)
+        // Loading the next wallpaper ends the hold. If none arrives (every other playlist entry
+        // turned out to be missing, say), carry on with this one rather than stay frozen.
+        let held = player.currentItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.isHoldingForNextWallpaper, !self.isWallpaperChangePending,
+                  self.player.currentItem === held else { return }
+            self.isHoldingForNextWallpaper = false
+            self.applyRateToPlayers(AppDelegate.shared.wallpaperViewModel.playRate)
         }
     }
 
@@ -733,7 +645,7 @@ class VideoWallpaperViewModel: ObservableObject {
 
     @objc func systemDidWake(_ notification: Notification) {
         WWLog.playback.notice("[\(self.screenId, privacy: .public)] systemDidWake (screensDidWake) fired — playRate=\(self.playRate), player.rate=\(self.player.rate), timeControlStatus=\(self.player.timeControlStatus.rawValue)")
-        // Global source of truth, not `self.playRate` — same staleness `seedInitialFrameIfStartingPaused`'s
+        // Global source of truth, not `self.playRate` — same staleness `prepareFirstItem`'s
         // own doc comment already covers: this fires from a direct `NSWorkspace` notification, with
         // no guaranteed ordering against `VideoWallpaperView.updateNSView`'s next render (which is
         // what actually syncs `self.playRate`). A policy that only decides to pause once awake

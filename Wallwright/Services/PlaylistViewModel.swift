@@ -7,7 +7,7 @@
 //  duration has elapsed, but always at the *next* loop boundary rather than cutting a video off
 //  mid-clip ("timed" mode). Global, not per-screen: every enabled screen shows the same current
 //  item at once, driven off a single "driving" screen's own loop-end event (see
-//  `VideoWallpaperViewModel.playerDidFinishPlaying`). Deliberately just one playlist, not a
+//  `VideoWallpaperViewModel.videoDidLoop`). Deliberately just one playlist, not a
 //  library of named playlists — that turned out to add a create/select/manage step for no real
 //  benefit when there's only ever one rotation active at a time.
 //
@@ -112,7 +112,7 @@ final class PlaylistViewModel: ObservableObject {
     ///
     /// Filtered to enabled screens: `AppDelegate.setWallpaperWindows()` never creates a
     /// `VideoWallpaperViewModel` for a disabled screen at all, so if the raw first screen happened
-    /// to be disabled, nothing would ever call `playerDidFinishPlaying` for it — `mainScreenLoopEnded()`
+    /// to be disabled, nothing would ever call `videoDidLoop` for it — `mainScreenLoopEnded()`
     /// would never fire, permanently deadlocking `.perWallpaper` playlist advancement for any video
     /// wallpaper (`.timed` mode has its own independent tick-based fallback in `tick()`, unaffected).
     var drivingScreenId: String {
@@ -246,7 +246,7 @@ final class PlaylistViewModel: ObservableObject {
         }
     }
 
-    /// Called from the driving screen's `VideoWallpaperViewModel.playerDidFinishPlaying`. Returns
+    /// Called from the driving screen's `VideoWallpaperViewModel.videoDidLoop`. Returns
     /// `true` if it just advanced the playlist (the caller should skip its own normal
     /// seek-to-zero-and-loop, since a new wallpaper is on its way in), `false` to loop as usual.
     @discardableResult
@@ -383,7 +383,7 @@ final class PlaylistViewModel: ObservableObject {
         let onBatteryPause = isPausedSpecificallyForBattery
         let currentIsImage = currentItemIsStaticImage
         // A static image has no "loop end" event at all — `mainScreenLoopEnded()` is only ever
-        // called from `VideoWallpaperViewModel.playerDidFinishPlaying`, which never exists for an
+        // called from `VideoWallpaperViewModel.videoDidLoop`, which never exists for an
         // image screen (see `WallpaperView`'s type dispatch). So in EVERY switch mode, not just
         // `.timed`, a static image item has to advance off this elapsed-time clock instead —
         // there's no boundary to wait for that will ever come.
@@ -397,7 +397,7 @@ final class PlaylistViewModel: ObservableObject {
         guard AppDelegate.shared.wallpaperViewModel.playRate > 0 || onBatteryPause || currentIsImage else { return }
         elapsedSeconds += 15
 
-        // On battery, playback is fully paused (rate 0), so `playerDidFinishPlaying` will never
+        // On battery, playback is fully paused (rate 0), so `videoDidLoop` will never
         // fire; there's no "loop end" to wait for since nothing is progressing. Waiting for one
         // there would mean staying on the exact same frozen frame for as long as you're on battery
         // power, defeating the point of having a playlist while you're actively looking at the
