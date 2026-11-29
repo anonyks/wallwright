@@ -139,7 +139,7 @@ final class OtherAudioMonitor {
 
     private func poll() {
         guard !isPolling else {
-            WWLog.playback.notice("OtherAudioMonitor: poll() skipped — previous poll still in flight")
+            WWLog.playback.debug("OtherAudioMonitor: poll() skipped — previous poll still in flight")
             return
         }
         isPolling = true
@@ -163,7 +163,7 @@ final class OtherAudioMonitor {
                 guard self.started else { return }
                 guard coreAudioPlaying else {
                     if self.consecutiveCoreAudioTrueCount > 0 {
-                        WWLog.playback.notice("OtherAudioMonitor: coreAudioPlaying=false, resetting count from \(self.consecutiveCoreAudioTrueCount)")
+                        WWLog.playback.debug("OtherAudioMonitor: coreAudioPlaying=false, resetting count from \(self.consecutiveCoreAudioTrueCount)")
                     }
                     self.consecutiveCoreAudioTrueCount = 0
                     self.isOtherAppPlaying = false
@@ -177,7 +177,7 @@ final class OtherAudioMonitor {
                 // made it, no allowlist needed, while still catching a genuinely sustained source
                 // (a call, music, screen sharing) within one extra poll cycle.
                 self.consecutiveCoreAudioTrueCount += 1
-                WWLog.playback.notice("OtherAudioMonitor: coreAudioPlaying=true, consecutiveCount=\(self.consecutiveCoreAudioTrueCount)")
+                WWLog.playback.debug("OtherAudioMonitor: coreAudioPlaying=true, consecutiveCount=\(self.consecutiveCoreAudioTrueCount)")
                 self.isOtherAppPlaying = self.consecutiveCoreAudioTrueCount >= 2
             }
         }

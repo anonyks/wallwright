@@ -101,7 +101,7 @@ final class LockScreenSurface {
 
         let url = try WallpaperPrivateRuntime.asset(relativeVideoName)
         videoURL = url
-        WallpaperPrivateRuntime.log("applyVideo: ready for \(relativeVideoName) at \(url.path)")
+        WallpaperPrivateRuntime.log("applyVideo: ready for \(relativeVideoName)")
 
         // Only auto-play if the screen is ACTUALLY locked right now — `acquire` can be (and
         // confirmed live, 2026-10-29, routinely is) called while the Mac is sitting unlocked on
@@ -192,7 +192,7 @@ final class LockScreenSurface {
         guard output.hasNewPixelBuffer(forItemTime: time) else {
             pullFailures += 1
             if pullAttempts % 600 == 0 {
-                WallpaperPrivateRuntime.log("pullVideoFrame: no new pixel buffer (attempts=\(pullAttempts) failures=\(pullFailures) time=\(time.seconds))")
+                WallpaperPrivateRuntime.debugLog("pullVideoFrame: no new pixel buffer (attempts=\(pullAttempts) failures=\(pullFailures) time=\(time.seconds))")
             }
             return
         }
@@ -498,7 +498,7 @@ final class LockScreenController {
             // Diagnostic — see WallpaperPrivateRuntime.describeFields's own doc comment. Removed
             // once it's established whether a screen-saver-context acquire carries a
             // distinguishing field this handler should branch on.
-            WallpaperPrivateRuntime.log(
+            WallpaperPrivateRuntime.debugLog(
                 "acquire request fields: \(WallpaperPrivateRuntime.describeFields(request))"
             )
             reload()

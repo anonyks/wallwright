@@ -134,9 +134,12 @@ private struct LockScreenAppExtensionConfiguration: AppExtensionConfiguration {
 final class LockScreenExtension: NSObject, AppExtension {
     override required init() {
         super.init()
+        // The path shows which copy of the app is running (a stale build's extension has run
+        // before), with the home folder shortened so the user's name isn't logged.
         WallpaperPrivateRuntime.log(
-            "Wallwright lock-screen extension started: bundle=\(Bundle.main.bundleURL.path)"
+            "Wallwright lock-screen extension started: bundle=\((Bundle.main.bundleURL.path as NSString).abbreviatingWithTildeInPath)"
         )
+        WallpaperPrivateRuntime.removeLeftoverDebugLog()
         // Never actually wired up before this (2026-10-29) — meant the config-changed Darwin
         // notification listener (and now the lock/unlock pause-resume listener) were both dead
         // code; only a fresh `acquire()` ever picked up a new publish. Harmless until now since

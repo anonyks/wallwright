@@ -770,7 +770,7 @@ class VideoWallpaperViewModel: ObservableObject {
         // nothing is lost by no longer also trying (and misfiring) here.
         guard let ownWindow = playerView?.window else { return }
         let isVisible = ownWindow.occlusionState.contains(.visible)
-        WWLog.playback.notice("[\(self.screenId, privacy: .public)] occlusionStateDidChange (checking own window directly) — visible=\(isVisible)")
+        WWLog.playback.debug("[\(self.screenId, privacy: .public)] occlusionStateDidChange (checking own window directly) — visible=\(isVisible)")
     }
 
     /// Detaches and reattaches the player from its `AVPlayerView` to force AVKit to rebuild its

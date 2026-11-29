@@ -192,7 +192,7 @@ final class FullscreenAppMonitor {
                 && AppDelegate.shared.settingsWindow.isOnActiveSpace
                 && AppDelegate.shared.settingsWindow.occlusionState.contains(.visible))
         let effectiveOtherAppFullscreen = allOccluded && !ownWindowIsCovering
-        WWLog.playback.notice("FullscreenAppMonitor.recompute() — allOccluded=\(allOccluded), ownWindowIsCovering=\(ownWindowIsCovering), was isOtherAppFullscreen=\(self.isOtherAppFullscreen)")
+        WWLog.playback.debug("FullscreenAppMonitor.recompute() — allOccluded=\(allOccluded), ownWindowIsCovering=\(ownWindowIsCovering), was isOtherAppFullscreen=\(self.isOtherAppFullscreen)")
 
         guard effectiveOtherAppFullscreen else {
             pendingFullscreenConfirmationWorkItem?.cancel()

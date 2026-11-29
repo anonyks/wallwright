@@ -14,6 +14,7 @@
 
 import AppKit
 import IOSurface
+import os
 import Security
 
 enum WallpaperPrivateRuntime {
@@ -221,13 +222,28 @@ enum WallpaperPrivateRuntime {
     /// `RunLoop.main`, e.g. from `acquire`/frame delivery).
     private static let logQueue = DispatchQueue(label: "com.wallwright.LockScreenExtension.log")
 
+    private static let logger = Logger(subsystem: "com.wallwright.Wallwright.LockScreenExtension", category: "LockScreen")
+
+    /// What happened, kept in the system log. Everything passed here is visible to anyone who can
+    /// read that log, so no user paths or other personal details.
     static func log(_ message: String) {
-        NSLog("[Wallwright LockScreen] %@", message)
+        logger.notice("\(message, privacy: .public)")
+        appendToDebugLog(message)
+    }
+
+    /// Detail for chasing a problem. The system log doesn't save these.
+    static func debugLog(_ message: String) {
+        logger.debug("\(message, privacy: .public)")
+        appendToDebugLog(message)
+    }
+
+    private static func appendToDebugLog(_ message: String) {
+        #if DEBUG
         // Captured here, not inside the dispatched block, so the timestamp reflects when `log()`
         // was actually called even if the queue is momentarily behind.
         let line = "\(Date()) \(message)\n"
         logQueue.async {
-            let file = exchange.appendingPathComponent("extension.log")
+            let file = debugLogFile
             try? FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
             if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 512 * 1024 {
                 try? FileManager.default.removeItem(at: file)
@@ -242,5 +258,15 @@ enum WallpaperPrivateRuntime {
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: data)
         }
+        #endif
+    }
+
+    private static var debugLogFile: URL { exchange.appendingPathComponent("extension.log") }
+
+    /// Earlier releases wrote the debug log file too. Clears out what they left.
+    static func removeLeftoverDebugLog() {
+        #if !DEBUG
+        logQueue.async { try? FileManager.default.removeItem(at: debugLogFile) }
+        #endif
     }
 }

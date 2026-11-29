@@ -41,7 +41,7 @@ final class NtfyInboxTransport: NSObject, InboxTransport {
         // Inbox just stopped receiving after one sleep cycle with no way to recover short of
         // relaunching the app.
         guard task?.state != .running else {
-            WWLog.inbox.notice("start() skipped — task already running")
+            WWLog.inbox.debug("start() skipped — task already running")
             return
         }
         task?.cancel()
@@ -54,7 +54,7 @@ final class NtfyInboxTransport: NSObject, InboxTransport {
         let topic = AppDelegate.shared.globalSettingsViewModel.settings.inboxNtfyTopic
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !topic.isEmpty, let url = URL(string: "https://ntfy.sh/\(topic)/sse") else {
-            WWLog.inbox.notice("start() aborted — empty topic or bad URL (topic=\(topic, privacy: .public))")
+            WWLog.inbox.notice("start() aborted — empty topic or bad URL (topic=\(topic, privacy: .private))")
             return
         }
 
@@ -66,7 +66,7 @@ final class NtfyInboxTransport: NSObject, InboxTransport {
         let task = session.dataTask(with: url)
         self.task = task
         task.resume()
-        WWLog.inbox.notice("start() connecting to \(url.absoluteString, privacy: .public)")
+        WWLog.inbox.notice("start() connecting to \(url.absoluteString, privacy: .private)")
     }
 
     func stop() {

@@ -251,13 +251,13 @@ final class CommandListener {
         let ext = url.pathExtension.lowercased()
         if ImageImporter.importableExtensions.contains(ext) {
             let success = ImageImporter.importImageFile(at: url, sourceProvider: "cli")
-            WWLog.importing.notice("CommandListener: import (image) \(success ? "succeeded" : "failed", privacy: .public) for \(path, privacy: .public)")
+            WWLog.importing.notice("CommandListener: import (image) \(success ? "succeeded" : "failed", privacy: .public) for \(path, privacy: .private)")
         } else if VideoImporter.importableExtensions.contains(ext) {
             VideoImporter.importVideoFile(at: url, sourceProvider: "cli") { success in
-                WWLog.importing.notice("CommandListener: import (video) \(success ? "succeeded" : "failed", privacy: .public) for \(path, privacy: .public)")
+                WWLog.importing.notice("CommandListener: import (video) \(success ? "succeeded" : "failed", privacy: .public) for \(path, privacy: .private)")
             }
         } else {
-            WWLog.importing.notice("CommandListener: import — unsupported extension \(ext, privacy: .public) for \(path, privacy: .public)")
+            WWLog.importing.notice("CommandListener: import — unsupported extension \(ext, privacy: .public) for \(path, privacy: .private)")
         }
     }
 

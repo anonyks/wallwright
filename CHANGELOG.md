@@ -39,6 +39,9 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Fixed
 - The Dock menu no longer hangs and shows "Application Not Responding".
+- The system log no longer shows the Inbox topic address, wallpaper titles, imported file paths
+  or paths with your user name, and no longer saves routine window checks. The lock screen
+  extension writes its own log file only in debug builds, and removes the old one.
 - DesktopHut video downloads work again after the site changed its pages. Wallpapers it offers
   only as `.zip` now say so instead of "Couldn't find a download link".
 - AlphaCoders titles and tags no longer show `&amp;` in place of `&`.
