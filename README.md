@@ -61,7 +61,8 @@ not just in the demo.
   own clock setup, and the Custom color follows the wallpaper until you override it
 - Auto-pause on thermal pressure, low battery, fullscreen apps, or the display asleep, each its
   own configurable trigger
-- Spotlight-style command palette for every action, plus [scripting](#scripting) through a
+- Spotlight-style command palette for every action, also openable from any app with a global
+  hotkey (Control-Command-K), plus [scripting](#scripting) through a
   named pipe
 - Menu bar controls for playback, volume, and system usage
 - Trim and crop editing, including auto-detection of black bars baked into a video

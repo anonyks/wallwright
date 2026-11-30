@@ -2,7 +2,7 @@
 //  GlobalHotkeyManager.swift
 //  Wallwright
 //
-//  Registers the user-configurable hotkeys (pause/unpause, mute/unmute, clock overlay) so they fire no matter
+//  Registers the user-configurable hotkeys (pause/unpause, mute/unmute, clock overlay, quick switcher and the rest) so they fire no matter
 //  which app is frontmost — the whole point of a wallpaper hotkey is that you're never actually
 //  looking at Wallwright when you press it. Uses the old Carbon RegisterEventHotKey API rather than
 //  an NSEvent global monitor: it's still fully functional on modern macOS and, unlike a global
@@ -17,13 +17,14 @@ final class GlobalHotkeyManager {
     static let shared = GlobalHotkeyManager()
 
     private static let signature: OSType = 0x574C_5752 // 'WLWR'
-    private enum ID: UInt32 { case pause = 1, mute = 2, clock = 3, playlistNext = 4, playlistPrevious = 5 }
+    private enum ID: UInt32 { case pause = 1, mute = 2, clock = 3, playlistNext = 4, playlistPrevious = 5, quickSwitcher = 6 }
 
     private var pauseRef: EventHotKeyRef?
     private var muteRef: EventHotKeyRef?
     private var clockRef: EventHotKeyRef?
     private var playlistNextRef: EventHotKeyRef?
     private var playlistPreviousRef: EventHotKeyRef?
+    private var quickSwitcherRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
     private init() {}
@@ -51,6 +52,11 @@ final class GlobalHotkeyManager {
     func updatePlaylistPreviousHotkey(_ hotkey: Hotkey?) {
         if let playlistPreviousRef { UnregisterEventHotKey(playlistPreviousRef) }
         playlistPreviousRef = register(hotkey, id: .playlistPrevious)
+    }
+
+    func updateQuickSwitcherHotkey(_ hotkey: Hotkey?) {
+        if let quickSwitcherRef { UnregisterEventHotKey(quickSwitcherRef) }
+        quickSwitcherRef = register(hotkey, id: .quickSwitcher)
     }
 
     private func register(_ hotkey: Hotkey?, id: ID) -> EventHotKeyRef? {
@@ -110,6 +116,7 @@ final class GlobalHotkeyManager {
         case .clock: AppDelegate.shared.toggleClockOverlay()
         case .playlistNext: AppDelegate.shared.skipToNextPlaylistItem()
         case .playlistPrevious: AppDelegate.shared.skipToPreviousPlaylistItem()
+        case .quickSwitcher: AppDelegate.shared.quickSwitcher.toggle()
         case nil: break
         }
     }

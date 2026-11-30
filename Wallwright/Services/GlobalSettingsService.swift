@@ -460,12 +460,15 @@ struct GlobalSettings: Codable, Equatable {
     var steamWorkshopSafeMode = true
 
     // MARK: Hotkeys
-    var pauseHotkey: Hotkey? = Self.defaultPauseHotkey
-    var muteHotkey: Hotkey? = Self.defaultMuteHotkey
-    var clockHotkey: Hotkey? = Self.defaultClockHotkey
-    var playlistNextHotkey: Hotkey? = Self.defaultPlaylistNextHotkey
-    var playlistPreviousHotkey: Hotkey? = Self.defaultPlaylistPreviousHotkey
+    @ClearableHotkey var pauseHotkey: Hotkey? = Self.defaultPauseHotkey
+    @ClearableHotkey var muteHotkey: Hotkey? = Self.defaultMuteHotkey
+    @ClearableHotkey var clockHotkey: Hotkey? = Self.defaultClockHotkey
+    @ClearableHotkey var playlistNextHotkey: Hotkey? = Self.defaultPlaylistNextHotkey
+    @ClearableHotkey var playlistPreviousHotkey: Hotkey? = Self.defaultPlaylistPreviousHotkey
+    /// Opens the library's search from any app. See `QuickSwitcher`.
+    @ClearableHotkey var quickSwitcherHotkey: Hotkey? = Self.defaultQuickSwitcherHotkey
 
+    private static let defaultQuickSwitcherHotkey = Hotkey(keyCode: UInt16(kVK_ANSI_K), modifiers: NSEvent.ModifierFlags([.command, .control]).rawValue, characters: "K")
     private static let defaultPauseHotkey = Hotkey(keyCode: UInt16(kVK_ANSI_P), modifiers: NSEvent.ModifierFlags([.command, .control]).rawValue, characters: "P")
     private static let defaultMuteHotkey = Hotkey(keyCode: UInt16(kVK_ANSI_W), modifiers: NSEvent.ModifierFlags([.command, .control]).rawValue, characters: "W")
     private static let defaultClockHotkey = Hotkey(keyCode: UInt16(kVK_ANSI_C), modifiers: NSEvent.ModifierFlags([.command, .control]).rawValue, characters: "C")
@@ -527,11 +530,12 @@ struct GlobalSettings: Codable, Equatable {
         clockDefaultProfile = (try? c.decodeIfPresent(GSWallpaperClockPreset.self, forKey: .clockDefaultProfile)) ?? nil
         steamUsername = (try? c.decodeIfPresent(String.self, forKey: .steamUsername)) ?? nil
         steamWorkshopSafeMode = (try? c.decodeIfPresent(Bool.self, forKey: .steamWorkshopSafeMode)) ?? nil ?? true
-        pauseHotkey = (try? c.decodeIfPresent(Hotkey.self, forKey: .pauseHotkey)) ?? nil ?? Self.defaultPauseHotkey
-        muteHotkey = (try? c.decodeIfPresent(Hotkey.self, forKey: .muteHotkey)) ?? nil ?? Self.defaultMuteHotkey
-        clockHotkey = (try? c.decodeIfPresent(Hotkey.self, forKey: .clockHotkey)) ?? nil ?? Self.defaultClockHotkey
-        playlistNextHotkey = (try? c.decodeIfPresent(Hotkey.self, forKey: .playlistNextHotkey)) ?? nil ?? Self.defaultPlaylistNextHotkey
-        playlistPreviousHotkey = (try? c.decodeIfPresent(Hotkey.self, forKey: .playlistPreviousHotkey)) ?? nil ?? Self.defaultPlaylistPreviousHotkey
+        pauseHotkey = c.hotkey(forKey: .pauseHotkey, otherwise: Self.defaultPauseHotkey)
+        muteHotkey = c.hotkey(forKey: .muteHotkey, otherwise: Self.defaultMuteHotkey)
+        clockHotkey = c.hotkey(forKey: .clockHotkey, otherwise: Self.defaultClockHotkey)
+        playlistNextHotkey = c.hotkey(forKey: .playlistNextHotkey, otherwise: Self.defaultPlaylistNextHotkey)
+        playlistPreviousHotkey = c.hotkey(forKey: .playlistPreviousHotkey, otherwise: Self.defaultPlaylistPreviousHotkey)
+        quickSwitcherHotkey = c.hotkey(forKey: .quickSwitcherHotkey, otherwise: Self.defaultQuickSwitcherHotkey)
     }
 }
 
@@ -816,11 +820,13 @@ class GlobalSettingsViewModel: ObservableObject {
         GlobalHotkeyManager.shared.updateClockHotkey(settings.clockHotkey)
         GlobalHotkeyManager.shared.updatePlaylistNextHotkey(settings.playlistNextHotkey)
         GlobalHotkeyManager.shared.updatePlaylistPreviousHotkey(settings.playlistPreviousHotkey)
+        GlobalHotkeyManager.shared.updateQuickSwitcherHotkey(settings.quickSwitcherHotkey)
         self.didChangeHotkeysCancellable =
         self.$settings
             .removeDuplicates {
                 $0.pauseHotkey == $1.pauseHotkey && $0.muteHotkey == $1.muteHotkey && $0.clockHotkey == $1.clockHotkey
                 && $0.playlistNextHotkey == $1.playlistNextHotkey && $0.playlistPreviousHotkey == $1.playlistPreviousHotkey
+                && $0.quickSwitcherHotkey == $1.quickSwitcherHotkey
             }
             .sink { settings in
                 GlobalHotkeyManager.shared.updatePauseHotkey(settings.pauseHotkey)
@@ -828,6 +834,7 @@ class GlobalSettingsViewModel: ObservableObject {
                 GlobalHotkeyManager.shared.updateClockHotkey(settings.clockHotkey)
                 GlobalHotkeyManager.shared.updatePlaylistNextHotkey(settings.playlistNextHotkey)
                 GlobalHotkeyManager.shared.updatePlaylistPreviousHotkey(settings.playlistPreviousHotkey)
+                GlobalHotkeyManager.shared.updateQuickSwitcherHotkey(settings.quickSwitcherHotkey)
             }
 
         self.validate()

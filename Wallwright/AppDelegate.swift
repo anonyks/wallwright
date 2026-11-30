@@ -26,6 +26,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var clockWindows: [String: NSWindow] = [:]
     
     var contentViewModel = ContentViewModel()
+
+    lazy var quickSwitcher = QuickSwitcher(app: QuickSwitcher.App(
+        isActive: { NSApp.isActive },
+        isLibraryVisible: { [unowned self] in mainWindowController.window.isVisible },
+        isSearchOpen: { [unowned self] in contentViewModel.isCommandPaletteReveal },
+        isOtherPanelOpen: { [unowned self] in
+            let model = contentViewModel
+            return model.isDisplaySettingsReveal || model.isClockSettingsReveal || model.isPlaylistSettingsReveal
+                || model.isEditWallpaperReveal || model.isYouTubeImportReveal || model.isSteamWorkshopImportReveal
+                || model.isDirectURLImportReveal || mainWindowController.window.attachedSheet != nil
+        },
+        showLibrary: { [unowned self] in
+            // Comes to the desktop in use, also over a full screen app, rather than switching
+            // to the one the library was last on. Put back once it's up.
+            let window: NSWindow = mainWindowController.window
+            let behavior = window.collectionBehavior
+            window.collectionBehavior.formUnion([.moveToActiveSpace, .fullScreenAuxiliary])
+            openMainWindow()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { window.collectionBehavior = behavior }
+        },
+        closeLibrary: { [unowned self] in mainWindowController.window.close() },
+        openSearch: { [unowned self] in contentViewModel.isCommandPaletteReveal = true },
+        closeSearch: { [unowned self] in contentViewModel.isCommandPaletteReveal = false },
+        returnToFrontApp: {
+            guard let front = NSWorkspace.shared.frontmostApplication, front != .current else { return nil }
+            return { front.activate() }
+        }
+    ))
     var wallpaperViewModel = WallpaperViewModel()
     var globalSettingsViewModel = GlobalSettingsViewModel()
     var playlistViewModel = PlaylistViewModel()
@@ -267,6 +295,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
+    func applicationDidResignActive(_ notification: Notification) {
+        quickSwitcher.appDidResignActive()
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         WWLog.playback.notice("applicationDidBecomeActive fired")
         NSApp.activate(ignoringOtherApps: true)

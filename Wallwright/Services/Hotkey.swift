@@ -48,3 +48,38 @@ struct Hotkey: Codable, Equatable {
         keyCode == other.keyCode && carbonModifiers == other.carbonModifiers
     }
 }
+
+/// Saves a cleared hotkey as an explicit null. A plain optional is left out of the file
+/// altogether, which reads back as "never set", so a cleared hotkey got its default again at
+/// the next launch.
+@propertyWrapper
+struct ClearableHotkey: Codable, Equatable {
+    var wrappedValue: Hotkey?
+
+    init(wrappedValue: Hotkey?) {
+        self.wrappedValue = wrappedValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        wrappedValue = c.decodeNil() ? nil : try c.decode(Hotkey.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if let wrappedValue {
+            try c.encode(wrappedValue)
+        } else {
+            try c.encodeNil()
+        }
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// The saved hotkey; nil if it was cleared; `fallback` if it was never saved or can't be read.
+    func hotkey(forKey key: Key, otherwise fallback: Hotkey?) -> Hotkey? {
+        guard contains(key) else { return fallback }
+        if (try? decodeNil(forKey: key)) == true { return nil }
+        return (try? decode(Hotkey.self, forKey: key)) ?? fallback
+    }
+}

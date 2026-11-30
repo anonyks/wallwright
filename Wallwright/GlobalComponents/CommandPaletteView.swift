@@ -21,6 +21,8 @@ private struct PaletteRow: Identifiable {
     let title: String
     let subtitle: String
     let matchText: String
+    /// Leads to something in the library window, so a window opened by the global hotkey stays.
+    var staysInApp = false
     let action: () -> Void
 }
 
@@ -53,30 +55,36 @@ struct CommandPaletteView: SubviewOfContentView {
         viewModel.isCommandPaletteReveal = false
     }
 
+    private func run(_ row: PaletteRow) {
+        if row.staysInApp { AppDelegate.shared.quickSwitcher.stayInLibrary() }
+        row.action()
+        dismiss()
+    }
+
     private var goToRows: [PaletteRow] {
         [
-            PaletteRow(id: "Installed", icon: "square.grid.2x2.fill", title: "Installed", subtitle: "Library", matchText: "installed library") {
+            PaletteRow(id: "Installed", icon: "square.grid.2x2.fill", title: "Installed", subtitle: "Library", matchText: "installed library", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 0
             },
-            PaletteRow(id: "MotionBgs", icon: "globe", title: "MotionBgs", subtitle: "Video source", matchText: "motionbgs video") {
+            PaletteRow(id: "MotionBgs", icon: "globe", title: "MotionBgs", subtitle: "Video source", matchText: "motionbgs video", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 1
             },
-            PaletteRow(id: "MoeWalls", icon: "sparkles", title: "MoeWalls", subtitle: "Video source", matchText: "moewalls video") {
+            PaletteRow(id: "MoeWalls", icon: "sparkles", title: "MoeWalls", subtitle: "Video source", matchText: "moewalls video", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 2
             },
-            PaletteRow(id: "Wallper.app", icon: "photo.artframe", title: "Wallper.app", subtitle: "Video source", matchText: "wallper video") {
+            PaletteRow(id: "Wallper.app", icon: "photo.artframe", title: "Wallper.app", subtitle: "Video source", matchText: "wallper video", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 3
             },
-            PaletteRow(id: "DesktopHut", icon: "square.grid.3x3.fill", title: "DesktopHut", subtitle: "Video source", matchText: "desktophut video") {
+            PaletteRow(id: "DesktopHut", icon: "square.grid.3x3.fill", title: "DesktopHut", subtitle: "Video source", matchText: "desktophut video", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 4
             },
-            PaletteRow(id: "UHDPaper", icon: "photo.on.rectangle.angled", title: "UHDPaper", subtitle: "Image source", matchText: "uhdpaper image") {
+            PaletteRow(id: "UHDPaper", icon: "photo.on.rectangle.angled", title: "UHDPaper", subtitle: "Image source", matchText: "uhdpaper image", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 5
             },
-            PaletteRow(id: "AlphaCoders", icon: "star.fill", title: "AlphaCoders", subtitle: "Image source", matchText: "alphacoders image") {
+            PaletteRow(id: "AlphaCoders", icon: "star.fill", title: "AlphaCoders", subtitle: "Image source", matchText: "alphacoders image", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 6
             },
-            PaletteRow(id: "Inbox", icon: "tray.and.arrow.down.fill", title: "Inbox", subtitle: "", matchText: "inbox links pending") {
+            PaletteRow(id: "Inbox", icon: "tray.and.arrow.down.fill", title: "Inbox", subtitle: "", matchText: "inbox links pending", staysInApp: true) {
                 self.viewModel.topTabBarSelection = 7
             }
         ]
@@ -84,16 +92,16 @@ struct CommandPaletteView: SubviewOfContentView {
 
     private var importRows: [PaletteRow] {
         [
-            PaletteRow(id: "Import from Folder", icon: "plus.rectangle.on.folder.fill", title: "Import from Folder", subtitle: "⌘I", matchText: "import folder open") {
+            PaletteRow(id: "Import from Folder", icon: "plus.rectangle.on.folder.fill", title: "Import from Folder", subtitle: "⌘I", matchText: "import folder open", staysInApp: true) {
                 AppDelegate.shared.openImportFromFolderPanel()
             },
-            PaletteRow(id: "Import from YouTube", icon: "play.rectangle.fill", title: "Import from YouTube", subtitle: "", matchText: "import youtube video") {
+            PaletteRow(id: "Import from YouTube", icon: "play.rectangle.fill", title: "Import from YouTube", subtitle: "", matchText: "import youtube video", staysInApp: true) {
                 self.viewModel.isYouTubeImportReveal = true
             },
-            PaletteRow(id: "Import from Steam Workshop", icon: "gamecontroller.fill", title: "Import from Steam Workshop", subtitle: "", matchText: "import steam workshop") {
+            PaletteRow(id: "Import from Steam Workshop", icon: "gamecontroller.fill", title: "Import from Steam Workshop", subtitle: "", matchText: "import steam workshop", staysInApp: true) {
                 self.viewModel.isSteamWorkshopImportReveal = true
             },
-            PaletteRow(id: "Import from URL", icon: "link", title: "Import from URL", subtitle: "", matchText: "import url direct link") {
+            PaletteRow(id: "Import from URL", icon: "link", title: "Import from URL", subtitle: "", matchText: "import url direct link", staysInApp: true) {
                 self.viewModel.isDirectURLImportReveal = true
             }
         ]
@@ -101,16 +109,16 @@ struct CommandPaletteView: SubviewOfContentView {
 
     private var actionRows: [PaletteRow] {
         [
-            PaletteRow(id: "Displays", icon: "display", title: "Displays", subtitle: "⌘D", matchText: "displays monitor screen") {
+            PaletteRow(id: "Displays", icon: "display", title: "Displays", subtitle: "⌘D", matchText: "displays monitor screen", staysInApp: true) {
                 self.viewModel.isDisplaySettingsReveal = true
             },
-            PaletteRow(id: "Clock Overlay", icon: "clock", title: "Clock Overlay", subtitle: "", matchText: "clock overlay time") {
+            PaletteRow(id: "Clock Overlay", icon: "clock", title: "Clock Overlay", subtitle: "", matchText: "clock overlay time", staysInApp: true) {
                 self.viewModel.isClockSettingsReveal = true
             },
-            PaletteRow(id: "Playlist", icon: "list.bullet", title: "Playlist", subtitle: "", matchText: "playlist shuffle rotation") {
+            PaletteRow(id: "Playlist", icon: "list.bullet", title: "Playlist", subtitle: "", matchText: "playlist shuffle rotation", staysInApp: true) {
                 self.viewModel.isPlaylistSettingsReveal = true
             },
-            PaletteRow(id: "Settings", icon: "gearshape.fill", title: "Settings", subtitle: "⌘,", matchText: "settings preferences") {
+            PaletteRow(id: "Settings", icon: "gearshape.fill", title: "Settings", subtitle: "⌘,", matchText: "settings preferences", staysInApp: true) {
                 AppDelegate.shared.openSettingsWindow()
             },
             PaletteRow(id: "Next Wallpaper", icon: "forward.end.fill", title: "Next Wallpaper", subtitle: "", matchText: "next wallpaper skip playlist") {
@@ -192,8 +200,7 @@ struct CommandPaletteView: SubviewOfContentView {
                     }
                     .onKeyPress(.return) {
                         guard allRows.indices.contains(selectedIndex) else { return .ignored }
-                        allRows[selectedIndex].action()
-                        dismiss()
+                        run(allRows[selectedIndex])
                         return .handled
                     }
                     .onKeyPress(.escape) {
@@ -245,8 +252,7 @@ struct CommandPaletteView: SubviewOfContentView {
                                         paletteRow(row, isSelected: index == selectedIndex)
                                             .id(row.id)
                                             .onTapGesture {
-                                                row.action()
-                                                dismiss()
+                                                run(row)
                                             }
                                             .onHover { hovering in
                                                 guard hovering, Date() > hoverSuppressedUntil else { return }

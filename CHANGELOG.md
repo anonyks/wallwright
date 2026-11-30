@@ -15,6 +15,9 @@ All notable changes to Wallwright are documented here. Format follows
   with a tinted white or near-black chosen against its most common color for contrast. Start,
   end and direction can be changed per wallpaper, with Reset to Auto to go back.
 - A color filter in the library's Filters sidebar.
+- A global Quick Switcher hotkey (Control-Command-K, changeable in Settings) opens the ⌘K
+  search from any app. If it had to open the library, picking a wallpaper or pressing Escape
+  closes it again and returns to the app you were in.
 - Add Pinned in the Playlist panel adds every pinned wallpaper that isn't in the playlist yet.
 - Video Fit setting (Fill, Fit or Stretch) for video and image wallpapers. Settings sets it for
   all wallpapers, and the library's details panel can give one wallpaper its own choice. Like
@@ -51,6 +54,7 @@ All notable changes to Wallwright are documented here. Format follows
   lowered the app's memory footprint at launch from about 160 MB to about 76 MB.
 
 ### Fixed
+- A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - The Dock menu no longer hangs and shows "Application Not Responding".
 - The system log no longer shows the Inbox topic address, wallpaper titles, imported file paths
   or paths with your user name, and no longer saves routine window checks. The lock screen

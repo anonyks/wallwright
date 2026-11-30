@@ -51,71 +51,35 @@ struct HotkeysPage: SettingsPage {
         self.viewModel = viewModel
     }
 
+    /// Every hotkey, in the order shown.
+    private var rows: [(id: String, title: String, hotkey: Binding<Hotkey?>)] {
+        [
+            ("pauseHotkeyRow", String(localized: "Play/Pause Wallpaper"), $viewModel.settings.pauseHotkey),
+            ("muteHotkeyRow", String(localized: "Mute/Unmute Wallpaper"), $viewModel.settings.muteHotkey),
+            ("clockHotkeyRow", String(localized: "Show/Hide Clock Overlay"), $viewModel.settings.clockHotkey),
+            // Advances the active playlist when one's running; otherwise cycles to the next
+            // wallpaper in the library: same hotkey either way, so it's always useful. See
+            // AppDelegate.skipToNextPlaylistItem() for the actual fallback logic. No plain
+            // "previous" counterpart for the non-playlist case, only Next.
+            ("playlistNextHotkeyRow", String(localized: "Next Wallpaper"), $viewModel.settings.playlistNextHotkey),
+            ("playlistPreviousHotkeyRow", String(localized: "Previous Playlist Item"), $viewModel.settings.playlistPreviousHotkey),
+            ("quickSwitcherHotkeyRow", String(localized: "Quick Switcher"), $viewModel.settings.quickSwitcherHotkey),
+        ]
+    }
+
     var body: some View {
         Form {
             Section {
-                HotkeyRow(
-                    title: String(localized: "Play/Pause Wallpaper"),
-                    hotkey: $viewModel.settings.pauseHotkey,
-                    others: [
-                        (viewModel.settings.muteHotkey, String(localized: "Mute/Unmute Wallpaper")),
-                        (viewModel.settings.clockHotkey, String(localized: "Show/Hide Clock Overlay")),
-                        (viewModel.settings.playlistNextHotkey, String(localized: "Next Wallpaper")),
-                        (viewModel.settings.playlistPreviousHotkey, String(localized: "Previous Playlist Item")),
-                    ]
-                )
                 // Explicit, stable ids on every row — without them, Form's row-reuse on macOS can
                 // hand a row's HotkeyRecorderView another row's underlying NSView instance
                 // (confirmed live: the mute field rendered the pause field's combo).
-                .id("pauseHotkeyRow")
-                HotkeyRow(
-                    title: String(localized: "Mute/Unmute Wallpaper"),
-                    hotkey: $viewModel.settings.muteHotkey,
-                    others: [
-                        (viewModel.settings.pauseHotkey, String(localized: "Play/Pause Wallpaper")),
-                        (viewModel.settings.clockHotkey, String(localized: "Show/Hide Clock Overlay")),
-                        (viewModel.settings.playlistNextHotkey, String(localized: "Next Wallpaper")),
-                        (viewModel.settings.playlistPreviousHotkey, String(localized: "Previous Playlist Item")),
-                    ]
-                )
-                .id("muteHotkeyRow")
-                HotkeyRow(
-                    title: String(localized: "Show/Hide Clock Overlay"),
-                    hotkey: $viewModel.settings.clockHotkey,
-                    others: [
-                        (viewModel.settings.pauseHotkey, String(localized: "Play/Pause Wallpaper")),
-                        (viewModel.settings.muteHotkey, String(localized: "Mute/Unmute Wallpaper")),
-                        (viewModel.settings.playlistNextHotkey, String(localized: "Next Wallpaper")),
-                        (viewModel.settings.playlistPreviousHotkey, String(localized: "Previous Playlist Item")),
-                    ]
-                )
-                .id("clockHotkeyRow")
-                // Advances the active playlist when one's running; otherwise cycles to the next
-                // wallpaper in the library — same hotkey either way, so it's always useful. See
-                // AppDelegate.skipToNextPlaylistItem() for the actual fallback logic. No plain
-                // "previous" counterpart for the non-playlist case, only Next.
-                HotkeyRow(
-                    title: String(localized: "Next Wallpaper"),
-                    hotkey: $viewModel.settings.playlistNextHotkey,
-                    others: [
-                        (viewModel.settings.pauseHotkey, String(localized: "Play/Pause Wallpaper")),
-                        (viewModel.settings.muteHotkey, String(localized: "Mute/Unmute Wallpaper")),
-                        (viewModel.settings.clockHotkey, String(localized: "Show/Hide Clock Overlay")),
-                        (viewModel.settings.playlistPreviousHotkey, String(localized: "Previous Playlist Item")),
-                    ]
-                )
-                .id("playlistNextHotkeyRow")
-                HotkeyRow(
-                    title: String(localized: "Previous Playlist Item"),
-                    hotkey: $viewModel.settings.playlistPreviousHotkey,
-                    others: [
-                        (viewModel.settings.pauseHotkey, String(localized: "Play/Pause Wallpaper")),
-                        (viewModel.settings.muteHotkey, String(localized: "Mute/Unmute Wallpaper")),
-                        (viewModel.settings.clockHotkey, String(localized: "Show/Hide Clock Overlay")),
-                        (viewModel.settings.playlistNextHotkey, String(localized: "Next Wallpaper")),
-                    ]
-                )
-                .id("playlistPreviousHotkeyRow")
+                ForEach(rows, id: \.id) { row in
+                    HotkeyRow(
+                        title: row.title,
+                        hotkey: row.hotkey,
+                        others: rows.filter { $0.id != row.id }.map { ($0.hotkey.wrappedValue, $0.title) }
+                    )
+                }
             } header: {
                 Label("Hotkeys", systemImage: "keyboard")
             } footer: {

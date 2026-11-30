@@ -196,7 +196,16 @@ class ContentViewModel: ObservableObject, DropDelegate {
     /// ⌘K quick-switcher — jump to any source/action or fuzzy-find a library wallpaper without
     /// leaving the keyboard. Pure UI over data already in memory (`wallpapers`, the fixed nav
     /// list), no I/O of its own.
-    @Published var isCommandPaletteReveal = false
+    @Published var isCommandPaletteReveal = false {
+        didSet {
+            guard oldValue, !isCommandPaletteReveal else { return }
+            // Later: closing the search can close the window it's drawn in.
+            DispatchQueue.main.async {
+                guard !AppDelegate.shared.contentViewModel.isCommandPaletteReveal else { return }
+                AppDelegate.shared.quickSwitcher.searchDidClose()
+            }
+        }
+    }
 
     /// A brief, optimistic "Applied" confirmation after picking a wallpaper — the grid's own accent
     /// ring already confirms this, but only if that card happens to still be on screen. Fires at

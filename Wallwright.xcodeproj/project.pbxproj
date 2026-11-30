@@ -10,6 +10,7 @@
 		05EE43C51CC3E6E3425495C0 /* HotkeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8994815E3798B6E3ED8B3D85 /* HotkeyTests.swift */; };
 		52086E7C07E84B37B2C12955 /* PinningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178A61B2E8014832A76A5E82 /* PinningTests.swift */; };
 		EE00000000000000000000A7 /* VideoLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A8 /* VideoLoopTests.swift */; };
+		EE00000000000000000000AF /* QuickSwitcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B0 /* QuickSwitcherTests.swift */; };
 		EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A4 /* SourceParsingTests.swift */; };
 		EE000000000000000000009F /* DownloadProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A0 /* DownloadProgressTests.swift */; };
 		EE000000000000000000009D /* VideoFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE000000000000000000009E /* VideoFitTests.swift */; };
@@ -120,6 +121,7 @@
 		EE000000000000000000002F /* PlaylistViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000030 /* PlaylistViewModel.swift */; };
 		EE00000000000000000000A5 /* VideoLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A6 /* VideoLoop.swift */; };
 		EE00000000000000000000A9 /* VideoSwitchFade.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000AA /* VideoSwitchFade.swift */; };
+		EE00000000000000000000AD /* QuickSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000AE /* QuickSwitcher.swift */; };
 		EE0000000000000000000031 /* PlaylistSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000032 /* PlaylistSettings.swift */; };
 		EE0000000000000000000033 /* ShortcutMenuItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000034 /* ShortcutMenuItemView.swift */; };
 		EE0000000000000000000035 /* YouTubeImportViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000036 /* YouTubeImportViewModel.swift */; };
@@ -256,6 +258,7 @@
 		8994815E3798B6E3ED8B3D85 /* HotkeyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HotkeyTests.swift; sourceTree = "<group>"; };
 		178A61B2E8014832A76A5E82 /* PinningTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PinningTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A8 /* VideoLoopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoLoopTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000B0 /* QuickSwitcherTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickSwitcherTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A4 /* SourceParsingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceParsingTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A0 /* DownloadProgressTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadProgressTests.swift; sourceTree = "<group>"; };
 		EE000000000000000000009E /* VideoFitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoFitTests.swift; sourceTree = "<group>"; };
@@ -331,6 +334,7 @@
 		EE0000000000000000000030 /* PlaylistViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistViewModel.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A6 /* VideoLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoLoop.swift; sourceTree = "<group>"; };
 		EE00000000000000000000AA /* VideoSwitchFade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSwitchFade.swift; sourceTree = "<group>"; };
+		EE00000000000000000000AE /* QuickSwitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickSwitcher.swift; sourceTree = "<group>"; };
 		EE0000000000000000000032 /* PlaylistSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistSettings.swift; sourceTree = "<group>"; };
 		EE0000000000000000000034 /* ShortcutMenuItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutMenuItemView.swift; sourceTree = "<group>"; };
 		EE0000000000000000000036 /* YouTubeImportViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeImportViewModel.swift; sourceTree = "<group>"; };
@@ -558,6 +562,7 @@
 				EE0000000000000000000030 /* PlaylistViewModel.swift */,
 				EE00000000000000000000A6 /* VideoLoop.swift */,
 				EE00000000000000000000AA /* VideoSwitchFade.swift */,
+				EE00000000000000000000AE /* QuickSwitcher.swift */,
 				EE0000000000000000000036 /* YouTubeImportViewModel.swift */,
 				EE0000000000000000000042 /* DirectURLImportViewModel.swift */,
 				EE0000000000000000000050 /* WallperViewModel.swift */,
@@ -719,6 +724,7 @@
 				8994815E3798B6E3ED8B3D85 /* HotkeyTests.swift */,
 				178A61B2E8014832A76A5E82 /* PinningTests.swift */,
 				EE00000000000000000000A8 /* VideoLoopTests.swift */,
+				EE00000000000000000000B0 /* QuickSwitcherTests.swift */,
 				EE00000000000000000000A4 /* SourceParsingTests.swift */,
 				EE00000000000000000000A0 /* DownloadProgressTests.swift */,
 				EE000000000000000000009E /* VideoFitTests.swift */,
@@ -996,6 +1002,7 @@
 				EE000000000000000000002F /* PlaylistViewModel.swift in Sources */,
 				EE00000000000000000000A5 /* VideoLoop.swift in Sources */,
 				EE00000000000000000000A9 /* VideoSwitchFade.swift in Sources */,
+				EE00000000000000000000AD /* QuickSwitcher.swift in Sources */,
 				EE000000000000000000002B /* SteamWorkshopImportSheet.swift in Sources */,
 				EE000000000000000000002D /* PackageImportReviewSheet.swift in Sources */,
 				EE0000000000000000000031 /* PlaylistSettings.swift in Sources */,
@@ -1025,6 +1032,7 @@
 				05EE43C51CC3E6E3425495C0 /* HotkeyTests.swift in Sources */,
 				52086E7C07E84B37B2C12955 /* PinningTests.swift in Sources */,
 				EE00000000000000000000A7 /* VideoLoopTests.swift in Sources */,
+				EE00000000000000000000AF /* QuickSwitcherTests.swift in Sources */,
 				EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */,
 				EE000000000000000000009F /* DownloadProgressTests.swift in Sources */,
 				EE000000000000000000009D /* VideoFitTests.swift in Sources */,
