@@ -18,16 +18,21 @@ import SwiftUI
 struct StaticImageWallpaperView: NSViewRepresentable {
     @ObservedObject var wallpaperViewModel: WallpaperViewModel
     let screenId: String
+    /// False once a video is taking over from this image. See `WallpaperView`.
+    let isCurrent: Bool
+    let entrance: LayerEntrance
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.black.cgColor
+        context.coordinator.reveal.begin(view, entrance)
         updateWallpaper(view, context: context)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        guard isCurrent else { return }
         updateWallpaper(nsView, context: context)
     }
 
@@ -80,7 +85,8 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                     Self.dissolve(view.layer)
                     view.layer?.contentsGravity = coordinator.gravity
                     view.layer?.contents = cgImage
-                    AppDelegate.shared.releaseClockWindows()
+                    coordinator.reveal.show()
+                    AppDelegate.shared.releaseClockWindows(showing: wallpaper.wallpaperDirectory)
                 }
             }
         } else {
@@ -91,7 +97,8 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                     Self.dissolve(view.layer)
                     view.layer?.contentsGravity = coordinator.gravity
                     view.layer?.contents = image
-                    AppDelegate.shared.releaseClockWindows()
+                    coordinator.reveal.show()
+                    AppDelegate.shared.releaseClockWindows(showing: wallpaper.wallpaperDirectory)
                 }
             }
         }
@@ -109,6 +116,7 @@ struct StaticImageWallpaperView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
+        let reveal = LayerReveal()
         var lastURL: URL?
         var gravity: CALayerContentsGravity = .resizeAspectFill
         private var timer: Timer?
@@ -231,7 +239,8 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                     // completely different index.
                     self?.lastFrameIndex = index
                     view?.layer?.contents = cgImage
-                    AppDelegate.shared.releaseClockWindows()
+                    self?.reveal.show()
+                    AppDelegate.shared.releaseClockWindows(showing: url.deletingLastPathComponent())
                 }
             }
         }

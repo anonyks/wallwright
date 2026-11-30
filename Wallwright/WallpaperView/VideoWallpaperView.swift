@@ -13,10 +13,17 @@ struct VideoWallpaperView: NSViewRepresentable {
     @ObservedObject var wallpaperViewModel: WallpaperViewModel
     @StateObject var viewModel: VideoWallpaperViewModel
     let screenId: String
+    /// False once an image is taking over from this video. See `WallpaperView`.
+    let isCurrent: Bool
+    let entrance: LayerEntrance
 
-    init(wallpaperViewModel: WallpaperViewModel, screenId: String) {
+    func makeCoordinator() -> LayerReveal { LayerReveal() }
+
+    init(wallpaperViewModel: WallpaperViewModel, screenId: String, isCurrent: Bool, entrance: LayerEntrance) {
         self.wallpaperViewModel = wallpaperViewModel
         self.screenId = screenId
+        self.isCurrent = isCurrent
+        self.entrance = entrance
         self._viewModel = StateObject(wrappedValue: VideoWallpaperViewModel(wallpaper: wallpaperViewModel.wallpaper(for: screenId), screenId: screenId))
     }
 
@@ -52,10 +59,17 @@ struct VideoWallpaperView: NSViewRepresentable {
 
         viewModel.playerView = view
 
+        let reveal = context.coordinator
+        reveal.begin(view, entrance)
+        viewModel.onPicture = { reveal.show() }
+
         return view
     }
 
     func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        // On its way out, it plays on without sound until it's covered.
+        viewModel.isRetired = !isCurrent
+        guard isCurrent else { return }
         let selectedWallpaper = wallpaperViewModel.wallpaper(for: screenId)
         let currentWallpaper = viewModel.currentWallpaper
 

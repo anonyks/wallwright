@@ -665,7 +665,7 @@ class GlobalSettingsViewModel: ObservableObject {
                 else { return }
                 // Before the new clock look is loaded. Not for an edit to the same wallpaper.
                 if let last = lastMainWallpaper, !wp.wallpaperDirectory.isSameWallpaperDirectory(as: last.wallpaperDirectory) {
-                    AppDelegate.shared.holdClockWindows()
+                    AppDelegate.shared.holdClockWindows(for: wp.wallpaperDirectory)
                 }
                 lastMainWallpaper = wp
                 self?.didCurrentWallpaperChange(wp)

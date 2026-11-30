@@ -578,8 +578,9 @@ final class ClockOverlayWindow: NSWindow {
 /// each screen the old and new windows travel together, centre on centre, while one fades into
 /// the other, so it reads as one clock moving. Fading each where it stood looked like two clocks.
 ///
-/// One timer places both windows, so they can't drift apart. Main thread only.
-final class ClockMorph {
+/// Both windows are placed in one step, so they can't drift apart, and the steps follow the
+/// screen's refresh, so each shown frame moves on by the same amount. Main thread only.
+final class ClockMorph: NSObject {
     private let outgoing: [String: NSWindow]
     private let incoming: [String: NSWindow]
     private let duration: TimeInterval
@@ -592,13 +593,15 @@ final class ClockMorph {
     }
 
     private var paths: [ObjectIdentifier: Path] = [:]
-    private var timer: Timer?
+    private var displayLink: CADisplayLink?
+    private var isRunning = false
     private var started: TimeInterval = 0
 
     init(outgoing: [String: NSWindow], incoming: [String: NSWindow], duration: TimeInterval) {
         self.outgoing = outgoing
         self.incoming = incoming
         self.duration = duration
+        super.init()
         // A screen with only one of the two just fades, where it is.
         for (screenId, window) in outgoing {
             let start = Self.centre(of: window)
@@ -616,27 +619,33 @@ final class ClockMorph {
         for window in Array(outgoing.values) + Array(incoming.values) {
             (window as? ClockOverlayWindow)?.isGliding = true
         }
+        isRunning = true
         started = CACurrentMediaTime()
         place(at: 0)
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let progress = min(1, (CACurrentMediaTime() - self.started) / self.duration)
-            if progress < 1 {
-                self.place(at: progress)
-            } else {
-                self.stop(atEnd: true)
-            }
+        // The link keeps this object alive until `stop` ends it.
+        displayLink = NSScreen.screens.first?.displayLink(target: self, selector: #selector(step))
+        displayLink?.add(to: .main, forMode: .common)
+        // A link stops firing when its screen sleeps or goes away.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.3) { [weak self] in self?.stop(atEnd: true) }
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        // Where things should be when this frame is shown, not now.
+        let progress = min(1, max(0, (link.targetTimestamp - started) / duration))
+        if progress < 1 {
+            place(at: progress)
+        } else {
+            stop(atEnd: true)
         }
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     /// Ends the morph and closes the old windows. With `atEnd` false the new ones stay as they
     /// are now, for a following morph to carry on from. Does nothing once ended.
     func stop(atEnd: Bool) {
-        guard let timer else { return }
-        timer.invalidate()
-        self.timer = nil
+        guard isRunning else { return }
+        isRunning = false
+        displayLink?.invalidate()
+        displayLink = nil
         if atEnd {
             place(at: 1)
             for window in incoming.values { (window as? ClockOverlayWindow)?.isGliding = false }

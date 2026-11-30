@@ -82,16 +82,17 @@ class VideoWallpaperViewModel: ObservableObject {
         switchFade.cover(playerView: playerView, item: player.currentItem)
         loadGeneration += 1
         let generation = loadGeneration
+        let loading = currentWallpaper.wallpaperDirectory
         swapInFreshItems { [weak self] item in
             self?.whenFirstFrameArrives(of: item) { [weak self] in
                 guard let self, self.loadGeneration == generation else { return }
-                self.revealNewVideo()
+                self.revealNewVideo(from: loading)
             }
         }
         // A video that never gets ready must not stay hidden behind the old one's picture.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.loadGeneration == generation else { return }
-            self.revealNewVideo()
+            self.revealNewVideo(from: loading)
         }
         applyVideoFit()
         // Force-apply rate and volume — a freshly loaded player starts out paused.
@@ -106,9 +107,27 @@ class VideoWallpaperViewModel: ObservableObject {
         self.audioPlayer.volume = self.effectiveVolume
     }
 
-    private func revealNewVideo() {
+    /// Told each time a newly loaded video has a picture.
+    var onPicture: (() -> Void)?
+
+    /// Set while an image is fading in over this video. It makes no sound, loads nothing more and
+    /// doesn't move a playlist on.
+    var isRetired = false {
+        didSet {
+            guard isRetired != oldValue else { return }
+            if isRetired {
+                pendingWallpaperChangeTimer?.invalidate()
+                pendingWallpaperChangeTimer = nil
+            }
+            audioPlayer.volume = effectiveVolume
+            applyRateToPlayers(AppDelegate.shared.wallpaperViewModel.playRate)
+        }
+    }
+
+    private func revealNewVideo(from directory: URL) {
+        onPicture?()
         switchFade.reveal()
-        AppDelegate.shared.releaseClockWindows()
+        AppDelegate.shared.releaseClockWindows(showing: directory)
     }
 
     /// Builds a fresh video-only/audio-only item pair from `currentWallpaper`'s file and loads
@@ -430,7 +449,7 @@ class VideoWallpaperViewModel: ObservableObject {
     }
 
     private var effectiveVolume: Float {
-        isDrivingScreen ? playVolume : 0
+        isDrivingScreen && !isRetired ? playVolume : 0
     }
 
     var playVolume: Float = 0 {
@@ -544,7 +563,8 @@ class VideoWallpaperViewModel: ObservableObject {
         swapInFreshItems { [weak self] item in
             self?.whenFirstFrameArrives(of: item) {
                 // Also reached when an image gives way to a video, which makes this view anew.
-                AppDelegate.shared.releaseClockWindows()
+                self?.onPicture?()
+                AppDelegate.shared.releaseClockWindows(showing: currentWallpaper.wallpaperDirectory)
                 NotificationCenter.default.post(
                     name: Self.didProduceFirstFrameNotification, object: nil, userInfo: ["screenId": screenId]
                 )
@@ -638,6 +658,7 @@ class VideoWallpaperViewModel: ObservableObject {
 
     /// The video finished a pass and the looper has begun the next one.
     private func videoDidLoop() {
+        guard !isRetired else { return }
         // Only the one "driving" screen (see PlaylistViewModel.drivingScreenId) gets to decide
         // whether a global playlist advance happens here — every other screen just keeps looping,
         // and picks up the new wallpaper on the next SwiftUI update once

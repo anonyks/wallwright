@@ -558,7 +558,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // MARK: Set Clock Overlay Windows — one per enabled screen, only when the setting is on
-    func setClockWindows() {
+    /// `unseen` windows go on screen already transparent, for a fade to bring in.
+    func setClockWindows(unseen: Bool = false) {
         builtClockLayout = ClockLayout(globalSettingsViewModel.settings)
         guard globalSettingsViewModel.settings.showClockOverlay else { return }
         for screen in NSScreen.screens {
@@ -566,6 +567,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard wallpaperViewModel.isScreenEnabled(screenId) else { continue }
             let window = ClockOverlayWindow(screen: screen)
             clockWindows[screenId] = window
+            if unseen { window.alphaValue = 0 }
             window.orderFront(nil)
         }
     }
@@ -625,6 +627,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private struct ClockHold {
         let id: Int
+        /// The wallpaper whose picture is waited for.
+        let directory: URL
         let look: ClockLook
         let started = Date()
         var needsRebuild = false
@@ -638,26 +642,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The clock takes on a new wallpaper's look as soon as it's picked, but the picture takes a
     /// moment to load. Call before the new look is applied: the clock stays as it is until
     /// `releaseClockWindows`.
-    func holdClockWindows() {
+    func holdClockWindows(for directory: URL) {
         guard !clockWindows.isEmpty else { return }
         for window in clockWindows.values { (window.contentView as? ClockOverlayView)?.isHeld = true }
         lastClockHoldId += 1
         let id = lastClockHoldId
         // A switch during a hold keeps the look that's still on screen.
         clockHold = ClockHold(
-            id: id, look: clockHold?.look ?? ClockLook(globalSettingsViewModel.settings),
+            id: id, directory: directory, look: clockHold?.look ?? ClockLook(globalSettingsViewModel.settings),
             needsRebuild: clockHold?.needsRebuild ?? false
         )
         // In case no new picture ever reports in (an unreadable file, a disabled screen).
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard self?.clockHold?.id == id else { return }
-            self?.releaseClockWindows()
+            self?.releaseClockWindows(showing: directory)
         }
     }
 
-    /// The new wallpaper's picture is appearing, so the clock changes with it.
-    func releaseClockWindows() {
-        guard let hold = clockHold, !hold.isEnding else { return }
+    /// A wallpaper's picture is appearing. If it's the one waited for, the clock changes with it.
+    /// Pictures and timers left over from earlier switches report in too, and must not end the
+    /// wait for a later one.
+    func releaseClockWindows(showing directory: URL) {
+        guard let hold = clockHold, !hold.isEnding, hold.directory.isSameWallpaperDirectory(as: directory) else { return }
         clockHold?.isEnding = true
         // An image can be ready almost at once, ahead of the new wallpaper's colors, which
         // take a few milliseconds to read.
@@ -682,7 +688,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The old windows stay held, so they keep the old look while they fade away.
         let outgoing = clockWindows
         clockWindows.removeAll()
-        setClockWindows()
+        setClockWindows(unseen: true)
         let morph = ClockMorph(outgoing: outgoing, incoming: clockWindows, duration: VideoSwitchFade.duration)
         clockMorph = morph
         morph.start()
