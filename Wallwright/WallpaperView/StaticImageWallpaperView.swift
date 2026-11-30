@@ -77,8 +77,10 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                 let cgImage = ThumbnailDownsampler.decodedForScreen(at: url, screen: screen)
                 DispatchQueue.main.async {
                     guard let view, let coordinator, coordinator.loadGeneration == generation else { return }
+                    Self.dissolve(view.layer)
                     view.layer?.contentsGravity = coordinator.gravity
                     view.layer?.contents = cgImage
+                    AppDelegate.shared.releaseClockWindows()
                 }
             }
         } else {
@@ -86,11 +88,22 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                 let image = NSImage(contentsOf: url)
                 DispatchQueue.main.async {
                     guard let view, let coordinator, coordinator.loadGeneration == generation else { return }
+                    Self.dissolve(view.layer)
                     view.layer?.contentsGravity = coordinator.gravity
                     view.layer?.contents = image
+                    AppDelegate.shared.releaseClockWindows()
                 }
             }
         }
+    }
+
+    /// The next change to the layer fades in over the picture it already has.
+    private static func dissolve(_ layer: CALayer?) {
+        guard let layer, layer.contents != nil else { return }
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = VideoSwitchFade.duration
+        layer.add(transition, forKey: "contents")
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -218,6 +231,7 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                     // completely different index.
                     self?.lastFrameIndex = index
                     view?.layer?.contents = cgImage
+                    AppDelegate.shared.releaseClockWindows()
                 }
             }
         }

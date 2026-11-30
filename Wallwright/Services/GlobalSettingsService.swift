@@ -663,6 +663,10 @@ class GlobalSettingsViewModel: ObservableObject {
                     || !wp.wallpaperDirectory.isSameWallpaperDirectory(as: lastMainWallpaper!.wallpaperDirectory)
                     || !wp.project.hasSameContent(as: lastMainWallpaper!.project)
                 else { return }
+                // Before the new clock look is loaded. Not for an edit to the same wallpaper.
+                if let last = lastMainWallpaper, !wp.wallpaperDirectory.isSameWallpaperDirectory(as: last.wallpaperDirectory) {
+                    AppDelegate.shared.holdClockWindows()
+                }
                 lastMainWallpaper = wp
                 self?.didCurrentWallpaperChange(wp)
             }
@@ -703,36 +707,27 @@ class GlobalSettingsViewModel: ObservableObject {
 
         self.didChangeShowClockOverlayCancellable =
         self.$settings
-            .removeDuplicates {
-                // Only fields that change the window's own hierarchy/geometry belong here —
-                // `ClockOverlayView.init` already subscribes to `$settings` directly and sets
-                // `needsDisplay = true` on *any* change (see its own comment), so a purely visual
-                // field (color, opacity, gradient, alignment, seconds, 24h) already redraws live in
-                // place. Including those here too used to make every one of them ALSO close and
-                // recreate the whole `NSWindow` hierarchy across every display — confirmed
-                // reachable from something as ordinary as dragging the opacity slider or picking a
-                // custom gradient color, both visibly flickering. `clockShowSeconds` specifically
-                // already has its own dedicated `clockShowSecondsCancellable` in `ClockOverlayView`
-                // to restart just its timer, so it needs neither a redraw trigger nor a rebuild.
-                $0.showClockOverlay == $1.showClockOverlay
-                && $0.clockDayFont == $1.clockDayFont
-                && $0.clockDayFontSize == $1.clockDayFontSize
-                && $0.clockDateFontSize == $1.clockDateFontSize
-                && $0.clockTimeFontSize == $1.clockTimeFontSize
-                && $0.clockSummitLineLength == $1.clockSummitLineLength
-                && $0.clockDraggable == $1.clockDraggable
-                // clockCustomOrigins deliberately excluded — it's written continuously while
-                // dragging, and this subscription rebuilds (closes + recreates) every clock
-                // window, which would fight the live drag and make the overlay unusable to move.
-                // The window already reflects its own new position live; nothing needs rebuilding.
-            }
+            // Only fields that change the window's own hierarchy/geometry belong in
+            // `ClockLayout`: `ClockOverlayView.init` already subscribes to `$settings` directly
+            // and sets `needsDisplay = true` on *any* change (see its own comment), so a purely
+            // visual field (color, opacity, gradient, alignment, seconds, 24h) already redraws
+            // live in place. Including those too used to make every one of them ALSO close and
+            // recreate the whole `NSWindow` hierarchy across every display, confirmed reachable
+            // from something as ordinary as dragging the opacity slider or picking a custom
+            // gradient color, both visibly flickering. `clockShowSeconds` specifically already
+            // has its own dedicated `clockShowSecondsCancellable` in `ClockOverlayView` to
+            // restart just its timer, so it needs neither a redraw trigger nor a rebuild.
+            // `clockCustomOrigins` is deliberately left out too: it's written continuously while
+            // dragging, and rebuilding then would fight the live drag and make the overlay
+            // unusable to move. The window already reflects its own new position live.
+            .removeDuplicates { AppDelegate.ClockLayout($0) == AppDelegate.ClockLayout($1) }
             // The Size slider fires a settings mutation on every pixel of drag — without this,
             // dragging it triggers dozens of rapid close+recreate cycles on the clock windows,
             // which can race (a new window created before an older one finishes closing) and
             // leave stale windows on screen at old positions. Debouncing collapses a burst of
             // rapid changes into a single rebuild once the value settles.
             .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
-            .sink { _ in AppDelegate.shared.rebuildClockWindows() }
+            .sink { _ in AppDelegate.shared.rebuildClockWindowsIfLayoutChanged() }
 
         // `settings` used to call `save()` — a full `JSONEncoder` pass + atomic file write +
         // `UserDefaults` write, all synchronous on the main thread — directly from its own

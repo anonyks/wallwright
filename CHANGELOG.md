@@ -31,6 +31,13 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Changed
 - New wallpapers start with the Custom clock color.
+- Changing the desktop wallpaper dissolves from the old one to the new one instead of cutting.
+  Between videos, the old picture is held still while the new video loads. A few videos can
+  still cut, and so does a change between a video and an image. A new video also starts
+  loading sooner after you pick it.
+- When the wallpaper changes, the clock keeps its old look until the new picture appears, then
+  fades to the new look with it, instead of changing as soon as the wallpaper is picked. If
+  the new wallpaper keeps its clock somewhere else, the clock glides there as it changes.
 - The lock screen plays video at its own frame rate, up to 60 fps on power and 30 fps on
   battery, instead of a fixed 12 fps. It pauses while the display is asleep.
 - The lock screen extension creates its video player only while the screen is locked.

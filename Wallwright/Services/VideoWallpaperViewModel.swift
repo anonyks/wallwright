@@ -15,27 +15,57 @@ import VideoToolbox
 class VideoWallpaperViewModel: ObservableObject {
     var currentWallpaper: WEWallpaper {
         didSet {
-            // Rebuilding the whole AVPlayerItem pipeline synchronously on every single assignment
-            // meant rapidly changing wallpapers (spamming "Next Wallpaper") tore it down and
-            // rebuilt it again on every intermediate selection, most of which get superseded within
-            // milliseconds — wasted decode setup, and a plausible match for a live report
-            // (2026-08-04) of a bright white "glare" appearing specifically during rapid switching:
-            // a new load started before the previous one ever produced a frame can
-            // leave the video layer briefly blank, and the (separately confirmed legitimate) native
-            // menu-bar-reveal blur would then be blurring that blank frame instead of real video
-            // content. Debouncing so only the final selection in a rapid burst actually rebuilds
-            // the pipeline avoids the wasted work regardless, and should eliminate the blank-frame
-            // window if that theory is right.
-            pendingWallpaperChangeWorkItem?.cancel()
-            let workItem = DispatchWorkItem { [weak self] in self?.applyCurrentWallpaperChange() }
-            pendingWallpaperChangeWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
+            scheduleWallpaperChange()
         }
     }
 
-    private var pendingWallpaperChangeWorkItem: DispatchWorkItem?
+    private var pendingWallpaperChangeTimer: Timer?
+    private var lastWallpaperChangeRequest = Date.distantPast
 
-    var isWallpaperChangePending: Bool { pendingWallpaperChangeWorkItem != nil }
+    /// Loads `currentWallpaper` shortly: as soon as there's a frame of the outgoing video to
+    /// cover the switch with, and no later than 0.15s.
+    ///
+    /// Switches in quick succession wait longer, so only the last of a burst is loaded.
+    /// Rebuilding the whole AVPlayerItem pipeline on every single assignment meant spamming
+    /// "Next Wallpaper" tore it down and rebuilt it again on every intermediate selection, most
+    /// of which get superseded within milliseconds: wasted decode setup, and a plausible match
+    /// for a live report (2026-08-04) of a bright white "glare" appearing specifically during
+    /// rapid switching: a new load started before the previous one ever produced a frame can
+    /// leave the video layer briefly blank, and the (separately confirmed legitimate) native
+    /// menu-bar-reveal blur would then be blurring that blank frame instead of real video content.
+    private func scheduleWallpaperChange() {
+        let requested = Date()
+        let isBurst = requested.timeIntervalSince(lastWallpaperChangeRequest) < 0.5
+        lastWallpaperChangeRequest = requested
+        let longestWait: TimeInterval = isBurst ? 0.25 : 0.15
+
+        pendingWallpaperChangeTimer?.invalidate()
+        if !isBurst {
+            // Stopped here, not just at the swap: the picture is about to be held still anyway,
+            // and a stopped video hands over its frame about twice as fast (measured: median
+            // about 55ms against 114ms). Has to come before `prepare`: the other way round no
+            // frame arrived at all (0 of 16).
+            isHoldingForNextWallpaper = true
+            applyRateToPlayers(0)
+        }
+        switchFade.prepare(item: player.currentItem)
+        let timer = Timer(timeInterval: 0.008, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            var isReady = false
+            if !isBurst {
+                // Again on each tick: a looping video may have moved on to its next item.
+                self.switchFade.prepare(item: self.player.currentItem)
+                isReady = self.switchFade.grabFrame(of: self.player.currentItem)
+            }
+            guard isReady || Date().timeIntervalSince(requested) >= longestWait else { return }
+            timer.invalidate()
+            self.applyCurrentWallpaperChange()
+        }
+        pendingWallpaperChangeTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    var isWallpaperChangePending: Bool { pendingWallpaperChangeTimer != nil }
 
     /// Scales the video the way the wallpaper on this screen asks for. Read from the shared model:
     /// `currentWallpaper` isn't reassigned when only the scaling changes.
@@ -46,9 +76,23 @@ class VideoWallpaperViewModel: ObservableObject {
     }
 
     private func applyCurrentWallpaperChange() {
-        pendingWallpaperChangeWorkItem = nil
+        pendingWallpaperChangeTimer = nil
         didRetryCurrentItemAfterFailure = false
-        swapInFreshItems()
+        // Before the swap and the new scaling: the cover shows the outgoing video as it looks now.
+        switchFade.cover(playerView: playerView, item: player.currentItem)
+        loadGeneration += 1
+        let generation = loadGeneration
+        swapInFreshItems { [weak self] item in
+            self?.whenFirstFrameArrives(of: item) { [weak self] in
+                guard let self, self.loadGeneration == generation else { return }
+                self.revealNewVideo()
+            }
+        }
+        // A video that never gets ready must not stay hidden behind the old one's picture.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self, self.loadGeneration == generation else { return }
+            self.revealNewVideo()
+        }
         applyVideoFit()
         // Force-apply rate and volume — a freshly loaded player starts out paused.
         // Reads `AppDelegate.shared.wallpaperViewModel.playRate` (the global source of truth), not
@@ -60,6 +104,11 @@ class VideoWallpaperViewModel: ObservableObject {
         // new wallpaper applied a stale intermediate rate instead of the one actually set.
         applyRateToPlayers(AppDelegate.shared.wallpaperViewModel.playRate)
         self.audioPlayer.volume = self.effectiveVolume
+    }
+
+    private func revealNewVideo() {
+        switchFade.reveal()
+        AppDelegate.shared.releaseClockWindows()
     }
 
     /// Builds a fresh video-only/audio-only item pair from `currentWallpaper`'s file and loads
@@ -116,10 +165,11 @@ class VideoWallpaperViewModel: ObservableObject {
     /// Posted once per screen, the first time that screen's very first wallpaper item produces a
     /// real decoded frame — `AppDelegate.setWallpaperWindows` waits for this (with a timeout
     /// fallback) before fading its window in, instead of guessing a fixed delay. `userInfo["screenId"]`
-    /// carries which screen. See `observeFirstFrameReady` for the detection mechanism.
+    /// carries which screen. See `whenFirstFrameArrives` for the detection mechanism.
     static let didProduceFirstFrameNotification = Notification.Name("VideoWallpaperViewModel.didProduceFirstFrame")
 
     private var readinessVideoOutput: AVPlayerItemVideoOutput?
+    private weak var readinessItem: AVPlayerItem?
     private var readinessTimer: Timer?
 
     /// Detects when `item` has produced a real decoded frame — pattern from MirageWallpaper (a
@@ -127,34 +177,38 @@ class VideoWallpaperViewModel: ObservableObject {
     /// this repo): attach a separate `AVPlayerItemVideoOutput` to the same item (doesn't interfere
     /// with the real rendering path — an item can have multiple outputs) and poll
     /// `hasNewPixelBuffer(forItemTime:)` against the item's own current time, rather than a fixed
-    /// delay before revealing the wallpaper window. `.status == .readyToPlay` alone isn't enough —
+    /// delay before revealing anything. `.status == .readyToPlay` alone isn't enough:
     /// it means the item COULD start, not that a frame has actually been decoded yet. Bounded by a
     /// 2s timeout so a wallpaper that's slow or never produces a frame (corrupt file, thermal
-    /// throttling) still eventually reveals instead of leaving the desktop blank forever. Only
-    /// called from `init` — a later wallpaper switch (`swapInFreshItems`) doesn't need this, the
-    /// window is already visible by then.
-    private func observeFirstFrameReady(item: AVPlayerItem, screenId: String) {
-        readinessTimer?.invalidate()
-        if let oldOutput = readinessVideoOutput { item.remove(oldOutput) }
+    /// throttling) still eventually reveals instead of leaving the desktop blank forever. Used for
+    /// the first window reveal and for the dissolve between videos. A new wait replaces an
+    /// unfinished one.
+    private func whenFirstFrameArrives(of item: AVPlayerItem, _ action: @escaping () -> Void) {
+        stopWaitingForFirstFrame()
 
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
         readinessVideoOutput = output
+        readinessItem = item
 
         let deadline = Date().addingTimeInterval(2)
-        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self, weak item] timer in
+        let timer = Timer(timeInterval: 0.01, repeats: true) { [weak self, weak item] timer in
             guard let self, let item else { timer.invalidate(); return }
             let ready = output.hasNewPixelBuffer(forItemTime: item.currentTime())
             guard ready || Date() >= deadline else { return }
-            timer.invalidate()
-            item.remove(output)
-            if self.readinessVideoOutput === output { self.readinessVideoOutput = nil }
-            NotificationCenter.default.post(
-                name: Self.didProduceFirstFrameNotification, object: nil, userInfo: ["screenId": screenId]
-            )
+            self.stopWaitingForFirstFrame()
+            action()
         }
         readinessTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopWaitingForFirstFrame() {
+        readinessTimer?.invalidate()
+        readinessTimer = nil
+        if let readinessVideoOutput { readinessItem?.remove(readinessVideoOutput) }
+        readinessVideoOutput = nil
+        readinessItem = nil
     }
 
     /// `.readyToPlay` only means the item COULD start — it says nothing about a later failure. A
@@ -415,12 +469,16 @@ class VideoWallpaperViewModel: ObservableObject {
         Self.apply(rate: effectiveVolume > 0 ? rate : 0, to: audioPlayer)
     }
 
-    /// Set when the playlist moves on at the end of a pass. The looper has already begun the next
-    /// pass by then, and the new wallpaper takes a moment to load, so the video is held still
-    /// instead of starting over. Anything that re-applies the rate meanwhile has to respect it.
+    /// Set while a switch waits for the outgoing video's frame, and when the playlist moves on at
+    /// the end of a pass. The looper has already begun the next pass by then, and the new
+    /// wallpaper takes a moment to load, so the video is held still instead of starting over.
+    /// Anything that re-applies the rate meanwhile has to respect it. Loading ends the hold.
     private var isHoldingForNextWallpaper = false
 
     private let videoLoop = VideoLoop()
+    private let switchFade = VideoSwitchFade()
+    /// Counts wallpaper switches, so a wait left over from an earlier one does nothing.
+    private var loadGeneration = 0
 
     /// Muted always — this player exists purely for visual rendering now. See `audioPlayer`.
     /// Its items are the looper's copies, which change on every pass.
@@ -484,7 +542,13 @@ class VideoWallpaperViewModel: ObservableObject {
         // After the player settings above, so the first load starts with them. The first frame is
         // only watched for here: on a later switch the window is already visible.
         swapInFreshItems { [weak self] item in
-            self?.observeFirstFrameReady(item: item, screenId: screenId)
+            self?.whenFirstFrameArrives(of: item) {
+                // Also reached when an image gives way to a video, which makes this view anew.
+                AppDelegate.shared.releaseClockWindows()
+                NotificationCenter.default.post(
+                    name: Self.didProduceFirstFrameNotification, object: nil, userInfo: ["screenId": screenId]
+                )
+            }
         }
         // Paired with screensDidSleep, not willSleep/didWake (system-sleep-only notifications) —
         // screensDidSleep also fires for plain display-idle-sleep with the system still fully
@@ -543,6 +607,7 @@ class VideoWallpaperViewModel: ObservableObject {
     /// set `isStopped = true` independently).
     private func teardownForStop() {
         guard videoLoop.isLoaded || audioPlayer.currentItem != nil else { return }
+        switchFade.cancel()
         videoLoop.stop()
         audioPlayer.replaceCurrentItem(with: nil)
     }
@@ -559,6 +624,7 @@ class VideoWallpaperViewModel: ObservableObject {
     }
 
     deinit {
+        pendingWallpaperChangeTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         readinessTimer?.invalidate()

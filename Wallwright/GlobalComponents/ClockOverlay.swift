@@ -51,6 +51,16 @@ final class ClockOverlayView: NSView {
     private var settingsCancellable: AnyCancellable?
     private var clockShowSecondsCancellable: AnyCancellable?
 
+    /// Set while the wallpaper changes, so the clock keeps showing what it showed until the new
+    /// picture appears. See `AppDelegate.holdClockWindows`.
+    var isHeld = false {
+        didSet { if !isHeld { needsDisplay = true } }
+    }
+
+    private func redraw() {
+        if !isHeld { needsDisplay = true }
+    }
+
     /// Handled manually (mouseDown/mouseDragged + setFrameOrigin) instead of via
     /// `isMovableByWindowBackground` — that built-in mechanism routes through
     /// `NSWindow.constrainFrameRect(_:to:)`, which by default won't let a window's top edge go
@@ -157,7 +167,7 @@ final class ClockOverlayView: NSView {
         // interactively, like the custom gradient's color wells.
         settingsCancellable = settingsPublisher
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.needsDisplay = true }
+            .sink { [weak self] _ in self?.redraw() }
         // Only restarts the timer (which changes its own interval) when the one field that
         // actually determines that interval changes — not on every unrelated settings mutation
         // elsewhere in the app, which `settingsCancellable` above already reacts to for redrawing.
@@ -188,7 +198,7 @@ final class ClockOverlayView: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(setNeedsDisplayTrue), name: PaletteExporter.didUpdateNotification, object: nil)
     }
 
-    @objc private func setNeedsDisplayTrue() { needsDisplay = true }
+    @objc private func setNeedsDisplayTrue() { redraw() }
 
     required init?(coder: NSCoder) { super.init(coder: coder) }
     deinit {
@@ -224,7 +234,7 @@ final class ClockOverlayView: NSView {
             // the duration of any such interaction, then jump forward on release.
             let interval: TimeInterval = 1.0
             let newTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-                self?.needsDisplay = true
+                self?.redraw()
             }
             newTimer.tolerance = interval * 0.2
             RunLoop.main.add(newTimer, forMode: .common)
@@ -234,7 +244,7 @@ final class ClockOverlayView: NSView {
             let secondsIntoMinute = Calendar.current.component(.second, from: now)
             let nextMinuteBoundary = now.addingTimeInterval(TimeInterval(60 - secondsIntoMinute))
             let newTimer = Timer(fire: nextMinuteBoundary, interval: 60, repeats: true) { [weak self] _ in
-                self?.needsDisplay = true
+                self?.redraw()
             }
             newTimer.tolerance = 1
             RunLoop.main.add(newTimer, forMode: .common)
@@ -459,6 +469,9 @@ final class ClockOverlayWindow: NSWindow {
     private let screenId: String
     private var pendingOriginSaveWorkItem: DispatchWorkItem?
 
+    /// Set while `ClockMorph` moves the window, so those moves aren't saved as the user's.
+    var isGliding = false
+
     init(screen: NSScreen) {
         let settings = AppDelegate.shared.globalSettingsViewModel.settings
         let screenId = WallpaperViewModel.screenId(for: screen)
@@ -537,7 +550,7 @@ final class ClockOverlayWindow: NSWindow {
     /// AppKit posts this repeatedly through a live drag, not just once at the end — debounced so
     /// dragging doesn't hammer the settings file with a write on every frame of mouse movement.
     @objc private func windowDidMoveHandler() {
-        guard AppDelegate.shared.globalSettingsViewModel.settings.clockDraggable else { return }
+        guard !isGliding, AppDelegate.shared.globalSettingsViewModel.settings.clockDraggable else { return }
         pendingOriginSaveWorkItem?.cancel()
         let capturedOrigin = frame.origin
         let capturedScreenId = screenId
@@ -558,5 +571,101 @@ final class ClockOverlayWindow: NSWindow {
     /// reach, so that constraint just stops the user from dragging it as high as they want.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
+    }
+}
+
+/// Takes the clock from its old look and place to the new ones when the wallpaper changes. On
+/// each screen the old and new windows travel together, centre on centre, while one fades into
+/// the other, so it reads as one clock moving. Fading each where it stood looked like two clocks.
+///
+/// One timer places both windows, so they can't drift apart. Main thread only.
+final class ClockMorph {
+    private let outgoing: [String: NSWindow]
+    private let incoming: [String: NSWindow]
+    private let duration: TimeInterval
+
+    private struct Path {
+        let start: CGPoint
+        let end: CGPoint
+        /// Below 1 for a window taken over in the middle of an earlier fade.
+        let startAlpha: CGFloat
+    }
+
+    private var paths: [ObjectIdentifier: Path] = [:]
+    private var timer: Timer?
+    private var started: TimeInterval = 0
+
+    init(outgoing: [String: NSWindow], incoming: [String: NSWindow], duration: TimeInterval) {
+        self.outgoing = outgoing
+        self.incoming = incoming
+        self.duration = duration
+        // A screen with only one of the two just fades, where it is.
+        for (screenId, window) in outgoing {
+            let start = Self.centre(of: window)
+            let end = incoming[screenId].map(Self.centre) ?? start
+            paths[ObjectIdentifier(window)] = Path(start: start, end: end, startAlpha: window.alphaValue)
+        }
+        for (screenId, window) in incoming {
+            let end = Self.centre(of: window)
+            let start = outgoing[screenId].map(Self.centre) ?? end
+            paths[ObjectIdentifier(window)] = Path(start: start, end: end, startAlpha: 0)
+        }
+    }
+
+    func start() {
+        for window in Array(outgoing.values) + Array(incoming.values) {
+            (window as? ClockOverlayWindow)?.isGliding = true
+        }
+        started = CACurrentMediaTime()
+        place(at: 0)
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let progress = min(1, (CACurrentMediaTime() - self.started) / self.duration)
+            if progress < 1 {
+                self.place(at: progress)
+            } else {
+                self.stop(atEnd: true)
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Ends the morph and closes the old windows. With `atEnd` false the new ones stay as they
+    /// are now, for a following morph to carry on from. Does nothing once ended.
+    func stop(atEnd: Bool) {
+        guard let timer else { return }
+        timer.invalidate()
+        self.timer = nil
+        if atEnd {
+            place(at: 1)
+            for window in incoming.values { (window as? ClockOverlayWindow)?.isGliding = false }
+        }
+        for window in outgoing.values { window.close() }
+    }
+
+    private func place(at progress: Double) {
+        let t = CGFloat(progress)
+        // Eases away and eases to a stop.
+        let travelled = t * t * (3 - 2 * t)
+        // Out slowly then fast, in fast then slowly: an unchanged part stays nearly solid.
+        for window in outgoing.values { move(window, travelled, alpha: { $0 * (1 - t * t) }) }
+        for window in incoming.values { move(window, travelled, alpha: { _ in 1 - (1 - t) * (1 - t) }) }
+    }
+
+    private func move(_ window: NSWindow, _ travelled: CGFloat, alpha: (CGFloat) -> CGFloat) {
+        guard let path = paths[ObjectIdentifier(window)] else { return }
+        if path.start != path.end {
+            let size = window.frame.size
+            window.setFrameOrigin(NSPoint(
+                x: path.start.x + (path.end.x - path.start.x) * travelled - size.width / 2,
+                y: path.start.y + (path.end.y - path.start.y) * travelled - size.height / 2
+            ))
+        }
+        window.alphaValue = alpha(path.startAlpha)
+    }
+
+    private static func centre(of window: NSWindow) -> CGPoint {
+        CGPoint(x: window.frame.midX, y: window.frame.midY)
     }
 }
