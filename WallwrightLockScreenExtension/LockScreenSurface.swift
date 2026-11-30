@@ -127,8 +127,13 @@ final class LockScreenSurface {
         // AVFoundation falls back to its network-streaming heuristic and buffers several seconds
         // of decoded frames ahead, which is pure wasted RAM for a local file nobody is pre-seeking.
         item.preferredForwardBufferDuration = 1.0
+        // The video's own kind of color (4:2:0 YCbCr), which Core Animation shows directly, not
+        // BGRA. Asking for BGRA made the decoder hold converted copies as well: measured
+        // 2026-11-29 on a 4K file, 596-628MB of decoder memory against 236MB for this. Drawn
+        // through Core Animation into memory, 26 library videos came out the same either way to
+        // within 1 of 255 in overall color (2026-11-30).
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:],
         ])
         item.add(output)
@@ -209,7 +214,9 @@ final class LockScreenSurface {
         if !loggedFirstFrame {
             loggedFirstFrame = true
             let delay = Date().timeIntervalSince(playerCreatedAt ?? Date()) * 1000
-            WallpaperPrivateRuntime.log("pullVideoFrame: first real frame installed (attempts=\(pullAttempts), \(Int(delay))ms after creating the player)")
+            let code = CVPixelBufferGetPixelFormatType(pixelBuffer)
+            let format = String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }, encoding: .ascii) ?? String(code)
+            WallpaperPrivateRuntime.log("pullVideoFrame: first real frame installed (format=\(format), attempts=\(pullAttempts), \(Int(delay))ms after creating the player)")
         }
         framesShown += 1
         installContents(surface)

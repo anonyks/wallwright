@@ -36,6 +36,9 @@ All notable changes to Wallwright are documented here. Format follows
 - The lock screen extension creates its video player only while the screen is locked.
 - Video wallpapers no longer pause on the last frame each time they loop. This was most
   noticeable on 4K video.
+- The lock screen takes video frames in the video's own color format instead of converting
+  them to BGRA, which should use much less memory. In a test with a 4K file, the video
+  decoder used about 236 MB instead of about 600 MB.
 - The library interface is kept in memory only while its window is in use. In testing this
   lowered the app's memory footprint at launch from about 160 MB to about 76 MB.
 
