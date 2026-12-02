@@ -20,6 +20,7 @@ final class MotionBgsViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var downloadState: [Int: DownloadState] = [:]
+    private var downloadTasks: [Int: Task<Void, Never>] = [:]
 
     @Published var searchQuery = ""
     @Published private(set) var isSearchActive = false
@@ -203,7 +204,7 @@ final class MotionBgsViewModel: ObservableObject {
         }
         let tracker = DownloadProgress()
         downloadState[item.id] = .downloading(tracker)
-        Task {
+        downloadTasks[item.id] = Task {
             do {
                 // motionbgs.com doesn't expose per-item quality availability in the listing, and
                 // not every item has a 4K encode — requesting "4k" for one of those 500s. Fall
@@ -229,6 +230,11 @@ final class MotionBgsViewModel: ObservableObject {
                         throw error
                     }
                 }
+                // Stopped after the file had arrived.
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: localURL.deletingLastPathComponent())
+                    return
+                }
                 downloadState[item.id] = .importing
                 let success = await withCheckedContinuation { continuation in
                     VideoImporter.importVideoFile(
@@ -244,8 +250,17 @@ final class MotionBgsViewModel: ObservableObject {
                 try? FileManager.default.removeItem(at: localURL.deletingLastPathComponent())
                 downloadState[item.id] = success ? .completed : .failed("Import failed")
             } catch {
+                // A stopped download's state is already cleared, and may belong to a new one.
+                guard !Task.isCancelled else { return }
                 downloadState[item.id] = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// The card's stop button. Once importing has begun there's nothing left to stop.
+    func stopDownload(item: MotionBgsItem) {
+        guard case .downloading? = downloadState[item.id] else { return }
+        downloadTasks.removeValue(forKey: item.id)?.cancel()
+        downloadState[item.id] = nil
     }
 }

@@ -34,8 +34,8 @@ struct DirectURLImportSheet: View {
                     TextField("https://example.com/video.mp4", text: $model.urlString)
                         .glassFieldStyle()
                         .disabled(model.isDownloading)
-                        .onSubmit { Task { await model.startDownload() } }
-                    Button("Download") { Task { await model.startDownload() } }
+                        .onSubmit { model.startDownload() }
+                    Button("Download") { model.startDownload() }
                         .buttonStyle(.glassProminent)
                         .disabled(model.urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isDownloading)
                 }
@@ -50,9 +50,14 @@ struct DirectURLImportSheet: View {
                         ProgressView("Downloading…")
                             .frame(maxWidth: .infinity)
                     }
-                    Text("Keeps downloading if you close this.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    HStack {
+                        Text("Keeps downloading if you close this.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Button("Stop") { model.stopDownload() }
+                            .controlSize(.small)
+                    }
                 }
 
                 if let errorMessage = model.errorMessage {
@@ -72,7 +77,8 @@ struct DirectURLImportSheet: View {
                         viewModel.cleanupScratchSource(downloadedFileURL)
                     }
                     viewModel.isDirectURLImportReveal = false
-                    model.reset()
+                    // A running download stays on show, and stoppable, when reopened.
+                    if !model.isDownloading { model.reset() }
                 }
             }
         }

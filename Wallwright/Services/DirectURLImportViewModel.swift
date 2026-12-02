@@ -19,6 +19,7 @@ final class DirectURLImportViewModel: ObservableObject {
     @Published var downloadProgress: Double?
     @Published var downloadedFileURL: URL?
     @Published var errorMessage: String?
+    private var downloadTask: Task<Void, Never>?
 
     func reset() {
         urlString = ""
@@ -28,10 +29,9 @@ final class DirectURLImportViewModel: ObservableObject {
         errorMessage = nil
     }
 
-    func startDownload() async {
-        // Same fix as `YouTubeImportViewModel.startDownload`'s identical guard — a fast double-
-        // trigger can queue two `Task`s before either one's own `isDownloading = true` below has
-        // run, both believing no download is in progress.
+    func startDownload() {
+        // Same fix as `YouTubeImportViewModel.startDownload`'s identical guard: a fast double
+        // trigger must not start two downloads.
         guard !isDownloading else { return }
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
@@ -41,13 +41,32 @@ final class DirectURLImportViewModel: ObservableObject {
         errorMessage = nil
         isDownloading = true
         downloadProgress = 0
-        defer { isDownloading = false }
-        do {
-            downloadedFileURL = try await DirectURLImporter.download(from: url) { [weak self] progress in
-                Task { @MainActor in self?.downloadProgress = progress }
+        downloadTask = Task {
+            do {
+                let file = try await DirectURLImporter.download(from: url) { progress in
+                    Task { @MainActor in self.downloadProgress = progress }
+                }
+                // Stopped after the file had arrived.
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                    return
+                }
+                downloadedFileURL = file
+            } catch {
+                // After a stop this state may belong to a new download.
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            isDownloading = false
         }
+    }
+
+    /// Keeps the address, so it can be tried again.
+    func stopDownload() {
+        guard isDownloading else { return }
+        downloadTask?.cancel()
+        downloadTask = nil
+        isDownloading = false
+        downloadProgress = nil
     }
 }

@@ -20,6 +20,7 @@ final class UhdPaperViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var downloadState: [String: DownloadState] = [:]
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
 
     @Published var searchQuery = ""
     @Published private(set) var isSearchActive = false
@@ -178,10 +179,15 @@ final class UhdPaperViewModel: ObservableObject {
         }
         let tracker = DownloadProgress()
         downloadState[item.id] = .downloading(tracker)
-        Task {
+        downloadTasks[item.id] = Task {
             do {
                 let localURL = try await service.downloadImage(for: item) { progress in
                     Task { @MainActor in tracker.update(progress) }
+                }
+                // Stopped after the file had arrived.
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: localURL.deletingLastPathComponent())
+                    return
                 }
                 downloadState[item.id] = .importing
                 let success = ImageImporter.importImageFile(
@@ -194,8 +200,17 @@ final class UhdPaperViewModel: ObservableObject {
                 try? FileManager.default.removeItem(at: localURL.deletingLastPathComponent())
                 downloadState[item.id] = success ? .completed : .failed("Import failed")
             } catch {
+                // A stopped download's state is already cleared, and may belong to a new one.
+                guard !Task.isCancelled else { return }
                 downloadState[item.id] = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// The card's stop button. Once importing has begun there's nothing left to stop.
+    func stopDownload(item: UhdPaperItem) {
+        guard case .downloading? = downloadState[item.id] else { return }
+        downloadTasks.removeValue(forKey: item.id)?.cancel()
+        downloadState[item.id] = nil
     }
 }

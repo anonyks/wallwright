@@ -243,7 +243,7 @@ private struct AlphaCodersItemCard: View {
     private var downloadControl: some View {
         switch downloadState {
         case .downloading(let progress):
-            DownloadProgressView(progress: progress)
+            DownloadProgressView(progress: progress) { viewModel.stopDownload(item: item) }
         case .importing:
             Label("Importing…", systemImage: "square.and.arrow.down")
                 .font(.caption)

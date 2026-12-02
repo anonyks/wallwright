@@ -27,17 +27,28 @@ extension DownloadProgress: Equatable {
 
 struct DownloadProgressView: View {
     @ObservedObject var progress: DownloadProgress
+    let onStop: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if let fraction = progress.fraction {
-                ProgressView(value: fraction)
-                Text("\(Int(fraction * 100))%")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let fraction = progress.fraction {
+                    ProgressView(value: fraction)
+                    Text("\(Int(fraction * 100))%")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onStop) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Stop download")
+            .accessibilityLabel("Stop download")
         }
     }
 }

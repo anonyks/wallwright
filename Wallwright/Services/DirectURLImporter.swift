@@ -64,26 +64,65 @@ enum DirectURLImporter {
     /// `headers` is empty for every caller except sources whose CDN enforces Referer-based hotlink
     /// protection (e.g. uhdpaper.com — confirmed live: its asset CDN 302-redirects a bare request
     /// and only serves the real file with `Referer` set).
+    ///
+    /// Cancelling the calling task stops the transfer and throws `CancellationError`, with no
+    /// scratch directory left behind.
     static func download(from url: URL, headers: [String: String] = [:], onProgress: @escaping (Double?) -> Void) async throws -> URL {
         var request = URLRequest(url: url)
         for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         let delegate = DownloadDelegate(onProgress: onProgress)
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
         let task = session.downloadTask(with: request)
-        return try await withCheckedThrowingContinuation { continuation in
-            delegate.continuation = continuation
-            task.resume()
+        let file = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.start(task, in: session, continuation: continuation)
+            }
+        } onCancel: {
+            delegate.stop(task)
         }
+        // Stopped just as the last bytes arrived.
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            throw CancellationError()
+        }
+        return file
     }
 
     private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
         let onProgress: (Double?) -> Void
-        var continuation: CheckedContinuation<URL, Error>?
+        private var continuation: CheckedContinuation<URL, Error>?
+        /// Guards the two below: a stop can arrive from any thread, also before the start.
+        private let lock = NSLock()
+        private var isStarted = false
+        private var isStopped = false
         /// Only touched from the session's serial delegate queue.
         private var throttle = DownloadProgressThrottle()
 
         init(onProgress: @escaping (Double?) -> Void) {
             self.onProgress = onProgress
+        }
+
+        func start(_ task: URLSessionDownloadTask, in session: URLSession, continuation: CheckedContinuation<URL, Error>) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !isStopped else {
+                session.invalidateAndCancel()
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+            self.continuation = continuation
+            isStarted = true
+            task.resume()
+        }
+
+        /// A task cancelled before it was started could report back before there's anyone to
+        /// tell, so until then this only leaves a note for `start`.
+        func stop(_ task: URLSessionDownloadTask) {
+            lock.lock()
+            isStopped = true
+            let wasStarted = isStarted
+            lock.unlock()
+            if wasStarted { task.cancel() }
         }
 
         func urlSession(
@@ -173,7 +212,9 @@ enum DirectURLImporter {
             // keeps this method's own responsibility limited to the failure path it actually owns.
             guard let error else { return }
             session.finishTasksAndInvalidate()
-            continuation?.resume(throwing: DirectURLImportError.downloadFailed(error.localizedDescription))
+            continuation?.resume(throwing: (error as? URLError)?.code == .cancelled
+                ? CancellationError()
+                : DirectURLImportError.downloadFailed(error.localizedDescription))
             continuation = nil
         }
     }
