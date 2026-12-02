@@ -227,7 +227,8 @@ final class LockScreenSurface {
         framesShown = 0
         timerStartedAt = Date()
         timerRate = targetFrameRate()
-        let timer = Timer(timeInterval: 1 / timerRate, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1 / Self.askRate(showing: timerRate, of: sourceFrameRate), repeats: true) {
+            [weak self] _ in
             MainActor.assumeIsolated { self?.pullVideoFrame() }
         }
         frameTimer = timer
@@ -251,6 +252,18 @@ final class LockScreenSurface {
         let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         let source = snapshot.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
         return min(sourceFrameRate, source == kIOPSBatteryPowerValue ? 30 : 60)
+    }
+
+    /// How often to ask the video for a new frame. Asking just as often as a 60fps video makes
+    /// them, the two can fall into step so that one frame is missed and the next has already
+    /// passed it. Measured 2026-12-02 in a windowless copy of this player on a 4096x2304 file:
+    /// 7 of 31 runs lost frames (down to 39fps of 60); asking twice as often, none of 26.
+    ///
+    /// Not when the cap is below the video's rate (60fps on battery), where asking more often
+    /// would show more than the cap. Not at 30fps and below either: nothing was lost there, so
+    /// it would only add wakeups.
+    private static func askRate(showing target: Double, of source: Double) -> Double {
+        target > 30.5 && source <= target + 0.5 ? target * 2 : target
     }
 
     /// Starts, stops or re-times playback to match the display and power state right now.
