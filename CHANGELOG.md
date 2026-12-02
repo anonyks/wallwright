@@ -55,6 +55,9 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Fixed
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
+- Image wallpapers imported by older versions, which used the full image as their thumbnail,
+  now get a small thumbnail automatically. The image itself isn't changed. Their automatic
+  clock color can shift a little, since colors are read from the thumbnail.
 - The Dock menu no longer hangs and shows "Application Not Responding".
 - The system log no longer shows the Inbox topic address, wallpaper titles, imported file paths
   or paths with your user name, and no longer saves routine window checks. The lock screen

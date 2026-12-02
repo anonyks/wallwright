@@ -92,6 +92,59 @@ enum ImageImporter {
         return commitImport(pending, sourceProvider: sourceProvider, sourceId: sourceId)
     }
 
+    private static let previewRepairLock = NSLock()
+
+    /// Older image imports use the wallpaper file itself as their preview, so showing a
+    /// thumbnail decodes the whole thing (0.13 to 0.3s for two library files of 33MB and 106MB,
+    /// 2026-11-30). Gives such a package a small preview of its own. The image isn't touched and
+    /// nothing is overwritten. Returns the updated project, or nil if nothing was changed.
+    /// Call off the main thread.
+    static func replaceFullSizePreview(of project: WEProject, in directory: URL) -> WEProject? {
+        let sourceURL = directory.appending(path: project.preview)
+        guard project.type.lowercased() == "image", !project.preview.isEmpty,
+              project.preview.caseInsensitiveCompare(project.file) == .orderedSame,
+              // A small original is a fine preview as it is.
+              let longestSide = ThumbnailDownsampler.longestSide(at: sourceURL),
+              CGFloat(longestSide) > ThumbnailDownsampler.maxDimension * 2
+        else { return nil }
+
+        // Two library scans can overlap.
+        previewRepairLock.lock()
+        defer { previewRepairLock.unlock() }
+
+        let fileManager = FileManager.default
+        let projectURL = directory.appending(path: "project.json")
+        // Read now, not trusted from the caller: another scan may have done this already.
+        guard let data = try? Data(contentsOf: projectURL),
+              let before = try? JSONDecoder().decode(WEProject.self, from: data),
+              before.preview == project.preview,
+              let name = ["preview.jpg", "thumbnail.jpg"].first(where: {
+                  !fileManager.fileExists(atPath: directory.appending(path: $0).path)
+              }),
+              let thumbnail = autoreleasepool(invoking: {
+                  ThumbnailDownsampler.downsampledThumbnail(at: sourceURL)?.image.jpegData
+              })
+        else { return nil }
+
+        // Read again: decoding takes a moment, and an edit made meanwhile must survive.
+        guard let latest = try? Data(contentsOf: projectURL),
+              var updated = try? JSONDecoder().decode(WEProject.self, from: latest),
+              updated.preview == project.preview, updated.file == before.file
+        else { return nil }
+        updated.preview = name
+
+        let thumbnailURL = directory.appending(path: name)
+        do {
+            try thumbnail.write(to: thumbnailURL, options: .atomic)
+            try JSONEncoder().encode(updated).write(to: projectURL, options: .atomic)
+        } catch {
+            WWLog.importing.error("ImageImporter: couldn't replace a full size preview: \(error)")
+            try? fileManager.removeItem(at: thumbnailURL)
+            return nil
+        }
+        return updated
+    }
+
     /// Writes a reviewed `PendingImageImport` into the wallpapers directory — the full-size image
     /// itself (needed as-is for actually setting the desktop wallpaper, via `project.file`) plus a
     /// real downsampled `preview.jpg` (via `project.preview`), the same shape video's import already

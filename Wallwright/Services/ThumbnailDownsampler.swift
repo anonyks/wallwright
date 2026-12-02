@@ -82,6 +82,12 @@ enum ThumbnailDownsampler {
         return (image, pixelsWide, pixelsHigh)
     }
 
+    /// The longer side in pixels, from metadata only. Nil if the file isn't a readable image.
+    static func longestSide(at url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let size = imagePixelSize(source) else { return nil }
+        return max(size.width, size.height)
+    }
+
     /// Reads pixel dimensions from the source's own metadata — no pixel data is decoded.
     private static func imagePixelSize(_ source: CGImageSource) -> (width: Int, height: Int)? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

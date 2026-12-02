@@ -912,6 +912,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
     public func refresh() {
         let urls = self.urls
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var repaired: [WEWallpaper] = []
             let scanned = urls.compactMap { url -> WEWallpaper? in
                 guard let data = try? Data(contentsOf: url.appending(path: "project.json")),
                       var project = try? JSONDecoder().decode(WEProject.self, from: data)
@@ -938,10 +939,19 @@ class ContentViewModel: ObservableObject, DropDelegate {
                         try? updatedData.write(to: url.appending(path: "project.json"), options: .atomic)
                     }
                 }
+                if let updated = ImageImporter.replaceFullSizePreview(of: project, in: url) {
+                    project = updated
+                    repaired.append(WEWallpaper(using: updated, where: url))
+                }
                 return WEWallpaper(using: project, where: url)
             }
             DispatchQueue.main.async {
                 self?.wallpapers = scanned
+                // Screens and Recent Wallpapers keep their own copies, which a later edit
+                // would otherwise save with the old preview.
+                for wallpaper in repaired {
+                    AppDelegate.shared.wallpaperViewModel.replaceCopies(of: wallpaper)
+                }
             }
         }
     }

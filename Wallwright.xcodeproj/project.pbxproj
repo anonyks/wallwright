@@ -11,6 +11,7 @@
 		52086E7C07E84B37B2C12955 /* PinningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178A61B2E8014832A76A5E82 /* PinningTests.swift */; };
 		EE00000000000000000000A7 /* VideoLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A8 /* VideoLoopTests.swift */; };
 		EE00000000000000000000AF /* QuickSwitcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B0 /* QuickSwitcherTests.swift */; };
+		EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */; };
 		EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A4 /* SourceParsingTests.swift */; };
 		EE000000000000000000009F /* DownloadProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A0 /* DownloadProgressTests.swift */; };
 		EE000000000000000000009D /* VideoFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE000000000000000000009E /* VideoFitTests.swift */; };
@@ -259,6 +260,7 @@
 		178A61B2E8014832A76A5E82 /* PinningTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PinningTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A8 /* VideoLoopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoLoopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B0 /* QuickSwitcherTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickSwitcherTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImagePreviewRepairTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A4 /* SourceParsingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceParsingTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A0 /* DownloadProgressTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadProgressTests.swift; sourceTree = "<group>"; };
 		EE000000000000000000009E /* VideoFitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoFitTests.swift; sourceTree = "<group>"; };
@@ -725,6 +727,7 @@
 				178A61B2E8014832A76A5E82 /* PinningTests.swift */,
 				EE00000000000000000000A8 /* VideoLoopTests.swift */,
 				EE00000000000000000000B0 /* QuickSwitcherTests.swift */,
+				EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */,
 				EE00000000000000000000A4 /* SourceParsingTests.swift */,
 				EE00000000000000000000A0 /* DownloadProgressTests.swift */,
 				EE000000000000000000009E /* VideoFitTests.swift */,
@@ -1033,6 +1036,7 @@
 				52086E7C07E84B37B2C12955 /* PinningTests.swift in Sources */,
 				EE00000000000000000000A7 /* VideoLoopTests.swift in Sources */,
 				EE00000000000000000000AF /* QuickSwitcherTests.swift in Sources */,
+				EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */,
 				EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */,
 				EE000000000000000000009F /* DownloadProgressTests.swift in Sources */,
 				EE000000000000000000009D /* VideoFitTests.swift in Sources */,
