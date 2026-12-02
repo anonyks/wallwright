@@ -71,7 +71,8 @@ struct SteamWorkshopImportSheet: View {
                         try? FileManager.default.removeItem(at: downloadResult.contentDirectory)
                     }
                     viewModel.isSteamWorkshopImportReveal = false
-                    model.reset()
+                    // A running download stays on show, and stoppable, when reopened.
+                    if !model.isDownloading { model.reset() }
                 }
             }
         }
@@ -207,13 +208,18 @@ struct SteamWorkshopImportSheet: View {
                     if model.isDownloading {
                         ProgressView(model.downloadStatusLine.isEmpty ? "Starting steamcmd…" : model.downloadStatusLine)
                             .frame(maxWidth: .infinity)
-                        Text("Keeps downloading if you close this.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        HStack {
+                            Text("Keeps downloading if you close this.")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                            Button("Stop") { model.stopDownload() }
+                                .controlSize(.small)
+                        }
                     } else {
                         Button("Download") {
                             guard let username = savedUsername else { return }
-                            Task { await model.startDownload(username: username) }
+                            model.startDownload(username: username)
                         }
                         .buttonStyle(.glassProminent)
                     }

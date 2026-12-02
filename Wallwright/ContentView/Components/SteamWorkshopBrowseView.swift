@@ -351,14 +351,18 @@ private struct SteamWorkshopResultCard: View {
     private var downloadControl: some View {
         switch downloadState {
         case .downloading(let line):
-            VStack(alignment: .leading, spacing: 3) {
-                ProgressView().controlSize(.small)
-                if !line.isEmpty {
-                    Text(line)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ProgressView().controlSize(.small)
+                    if !line.isEmpty {
+                        Text(line)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                StopDownloadButton { viewModel.stopCardDownload(id: result.id) }
             }
         case .importing:
             Label("Importing…", systemImage: "square.and.arrow.down")
@@ -381,7 +385,7 @@ private struct SteamWorkshopResultCard: View {
                 Spacer(minLength: 0)
                 Button {
                     guard let username else { return }
-                    Task { await viewModel.downloadForReview(result, username: username) }
+                    viewModel.downloadForReview(result, username: username)
                 } label: {
                     Image(systemName: "arrow.clockwise.circle")
                 }
@@ -391,7 +395,7 @@ private struct SteamWorkshopResultCard: View {
         case nil:
             Button {
                 guard let username else { return }
-                Task { await viewModel.downloadForReview(result, username: username) }
+                viewModel.downloadForReview(result, username: username)
             } label: {
                 Label("Download", systemImage: "arrow.down.circle")
                     .font(.caption)

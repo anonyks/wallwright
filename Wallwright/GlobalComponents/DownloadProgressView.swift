@@ -42,13 +42,22 @@ struct DownloadProgressView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: onStop) {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help("Stop download")
-            .accessibilityLabel("Stop download")
+            StopDownloadButton(action: onStop)
         }
+    }
+}
+
+/// The stop button on a downloading card.
+struct StopDownloadButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .help("Stop download")
+        .accessibilityLabel("Stop download")
     }
 }

@@ -455,6 +455,21 @@ enum SteamWorkshopService {
     }
     private static let downloadQueue = DownloadQueue()
 
+    /// How long steamcmd gets to quit when asked, before it's made to.
+    private static let quitGracePeriod: TimeInterval = 5
+
+    /// Ends steamcmd along with whatever its launch script started. Those share a process group
+    /// of their own, and one that ignores the request would otherwise keep running, with the
+    /// next download failing alongside it.
+    private static func end(_ process: Process) {
+        process.terminate()
+        let group = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + quitGracePeriod) {
+            guard group > 0, group != getpgrp(), killpg(group, 0) == 0 else { return }
+            killpg(group, SIGKILL)
+        }
+    }
+
     /// Downloads `itemId` and returns its content folder plus the already-parsed `project.json` —
     /// callers hand that straight to `PackageImporter` for the title/tags review step. `onProgress`
     /// is called with each non-empty line steamcmd prints, as it prints it — actual wall-clock time
@@ -463,11 +478,19 @@ enum SteamWorkshopService {
     /// instead of a static spinner is the only thing that actually helps a slow run not look stuck.
     /// Queued behind `downloadQueue` — see its own doc comment for why concurrent calls can't just
     /// run side by side.
-    static func download(itemId: String, username: String, onProgress: @escaping (String) -> Void = { _ in }) async throws -> SteamWorkshopResult {
-        guard let steamcmd = steamcmdPath else { throw SteamWorkshopError.notInstalled }
+    ///
+    /// Cancelling the calling task ends steamcmd and throws `CancellationError`. No progress
+    /// line is delivered after the cancel. `executable` stands in for steamcmd in tests.
+    static func download(
+        itemId: String, username: String, executable: String? = nil,
+        onProgress: @escaping (String) -> Void = { _ in }
+    ) async throws -> SteamWorkshopResult {
+        guard let steamcmd = executable ?? steamcmdPath else { throw SteamWorkshopError.notInstalled }
 
         await downloadQueue.acquire()
         defer { Task { await downloadQueue.release() } }
+        // Stopped while waiting its turn.
+        try Task.checkCancellation()
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: steamcmd)
@@ -496,6 +519,12 @@ enum SteamWorkshopService {
         // flags this as a real, reachable bug, not a false positive.
         let syncQueue = DispatchQueue(label: "SteamWorkshopService.subprocess-sync")
         var stdoutData = Data()
+        var isStarted = false
+        var isStopped = false
+        defer {
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+        }
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else { return }
@@ -504,7 +533,10 @@ enum SteamWorkshopService {
                 for line in text.split(separator: "\n") {
                     let trimmed = line.trimmingCharacters(in: .whitespaces)
                     guard !trimmed.isEmpty else { continue }
-                    DispatchQueue.main.async { onProgress(trimmed) }
+                    DispatchQueue.main.async {
+                        guard !syncQueue.sync(execute: { isStopped }) else { return }
+                        onProgress(trimmed)
+                    }
                 }
             }
         }
@@ -515,32 +547,48 @@ enum SteamWorkshopService {
             syncQueue.sync { stderrData.append(chunk) }
         }
 
-        try process.run()
-
         // If the cached login is missing/stale, steamcmd sits at an interactive password prompt
         // forever (this call feeds no stdin) — without a timeout that reads as the UI hanging.
         // Confirmed live (2026-07-26): a real successful download — cached login, no prompt
         // involved — took 2m11s end to end (steamcmd's own self-update check dominates this, not
         // the actual file transfer), so anything shorter than a few minutes here throws out
         // perfectly good downloads as false "timeouts."
-        let timeoutTail: String? = await withCheckedContinuation { continuation in
-            var didResume = false
-            process.terminationHandler = { _ in
-                syncQueue.sync {
-                    guard !didResume else { return }
-                    didResume = true
-                    continuation.resume(returning: nil)
+        let timeoutTail: String? = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
+                var didResume = false
+                // Set before the start, so that even an immediate exit is reported.
+                process.terminationHandler = { _ in
+                    syncQueue.sync {
+                        guard !didResume else { return }
+                        didResume = true
+                        continuation.resume(returning: nil)
+                    }
+                }
+                do {
+                    try syncQueue.sync {
+                        guard !isStopped else { throw CancellationError() }
+                        try process.run()
+                        isStarted = true
+                    }
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 300) {
+                    syncQueue.sync {
+                        guard !didResume else { return }
+                        didResume = true
+                        let tail = String(data: stdoutData, encoding: .utf8)?
+                            .split(separator: "\n").suffix(6).joined(separator: "\n") ?? ""
+                        end(process)
+                        continuation.resume(returning: tail)
+                    }
                 }
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 300) {
-                syncQueue.sync {
-                    guard !didResume else { return }
-                    didResume = true
-                    let tail = String(data: stdoutData, encoding: .utf8)?
-                        .split(separator: "\n").suffix(6).joined(separator: "\n") ?? ""
-                    if process.isRunning { process.terminate() }
-                    continuation.resume(returning: tail)
-                }
+        } onCancel: {
+            syncQueue.sync {
+                isStopped = true
+                if isStarted { end(process) }
             }
         }
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
@@ -553,11 +601,16 @@ enum SteamWorkshopService {
         // whatever's still sitting unread in the kernel pipe buffer — draining it explicitly here
         // (blocking, but the process has already exited so this returns immediately) guarantees the
         // marker line is captured even if it arrived in that last, easy-to-miss window.
+        // Read outside `syncQueue`: after a stop this can wait until a leftover program is made
+        // to quit, and the main thread uses that queue for every progress line.
+        let restOfOutput = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let restOfErrors = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         syncQueue.sync {
-            stdoutData.append(stdoutPipe.fileHandleForReading.readDataToEndOfFile())
-            stderrData.append(stderrPipe.fileHandleForReading.readDataToEndOfFile())
+            stdoutData.append(restOfOutput)
+            stderrData.append(restOfErrors)
         }
 
+        try Task.checkCancellation()
         if let timeoutTail { throw SteamWorkshopError.timedOut(timeoutTail) }
 
         let stdout = syncQueue.sync { String(data: stdoutData, encoding: .utf8) ?? "" }

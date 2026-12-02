@@ -50,6 +50,15 @@ final class SteamWorkshopImportViewModel: ObservableObject {
     @Published var isSearching = false
     @Published var searchErrorMessage: String?
     private var searchPage = 1
+    private var downloadTask: Task<Void, Never>?
+    private var cardDownloadTasks: [String: Task<Void, Never>] = [:]
+    /// Stands in for steamcmd in tests.
+    private let executable: String?
+
+    init(executable: String? = nil) {
+        self.executable = executable
+    }
+
     /// Goes false once a page comes back empty — Steam's browse page has no total-count field to
     /// check against up front, so "the last page came back with nothing" is the only signal that
     /// there's nothing left to load.
@@ -334,50 +343,78 @@ final class SteamWorkshopImportViewModel: ObservableObject {
     /// tab equivalent of the popup's fetchPreview-then-Download two-step, collapsed into one
     /// action since the grid card already shows a thumbnail/title, same as every other source's
     /// card here already does before you click Download.
-    func downloadForReview(_ result: SteamWorkshopSearchResult, username: String) async {
+    func downloadForReview(_ result: SteamWorkshopSearchResult, username: String) {
         switch cardDownloadState[result.id] {
         case .downloading, .importing: return
         default: break
         }
         cardDownloadState[result.id] = .downloading("")
-        do {
-            let downloaded = try await SteamWorkshopService.download(itemId: result.id, username: username) { [weak self] line in
-                self?.cardDownloadState[result.id] = .downloading(line)
+        cardDownloadTasks[result.id] = Task {
+            do {
+                let downloaded = try await SteamWorkshopService.download(itemId: result.id, username: username, executable: executable) { line in
+                    self.cardDownloadState[result.id] = .downloading(line)
+                }
+                // Stopped just as it finished.
+                guard !Task.isCancelled else { return }
+                cardDownloadState[result.id] = .importing
+                let pending = try await PackageImporter.preparePending(
+                    project: downloaded.project,
+                    directory: downloaded.contentDirectory,
+                    // `result.id` as a fallback: some real Workshop items' own project.json omits
+                    // `workshopid` entirely, which would otherwise silently drop this wallpaper's
+                    // source-ID tracking even though the real ID was known the whole time (it's
+                    // literally what was just downloaded).
+                    sourceId: downloaded.project.workshopid?.rawValue ?? result.id,
+                    sourceProvider: "steamworkshop"
+                )
+                AppDelegate.shared.contentViewModel.pendingPackageImports.append(pending)
+                cardDownloadState[result.id] = .queuedForReview
+            } catch {
+                // A stopped download's state is already cleared, and may belong to a new one.
+                guard !Task.isCancelled else { return }
+                cardDownloadState[result.id] = .failed(error.localizedDescription)
             }
-            cardDownloadState[result.id] = .importing
-            let pending = try await PackageImporter.preparePending(
-                project: downloaded.project,
-                directory: downloaded.contentDirectory,
-                // `result.id` as a fallback — some real Workshop items' own project.json omits
-                // `workshopid` entirely, which would otherwise silently drop this wallpaper's
-                // source-ID tracking even though the real ID was known the whole time (it's
-                // literally what was just downloaded).
-                sourceId: downloaded.project.workshopid?.rawValue ?? result.id,
-                sourceProvider: "steamworkshop"
-            )
-            AppDelegate.shared.contentViewModel.pendingPackageImports.append(pending)
-            cardDownloadState[result.id] = .queuedForReview
-        } catch {
-            cardDownloadState[result.id] = .failed(error.localizedDescription)
         }
     }
 
-    func startDownload(username: String) async {
-        // Same fix as `YouTubeImportViewModel.startDownload`'s identical guard — a fast double-
-        // trigger can queue two `Task`s before either one's own `isDownloading = true` below has
-        // run, both believing no download is in progress.
+    /// A card's stop button. Once importing has begun there's nothing left to stop.
+    func stopCardDownload(id: String) {
+        guard case .downloading? = cardDownloadState[id] else { return }
+        cardDownloadTasks.removeValue(forKey: id)?.cancel()
+        cardDownloadState[id] = nil
+    }
+
+    func startDownload(username: String) {
+        // Same fix as `YouTubeImportViewModel.startDownload`'s identical guard: a fast double
+        // trigger must not start two downloads.
         guard !isDownloading else { return }
         guard let itemId = SteamWorkshopService.extractItemId(from: urlString) else { return }
         errorMessage = nil
         downloadStatusLine = ""
         isDownloading = true
-        defer { isDownloading = false }
-        do {
-            downloadResult = try await SteamWorkshopService.download(itemId: itemId, username: username) { [weak self] line in
-                self?.downloadStatusLine = line
+        downloadTask = Task {
+            do {
+                let result = try await SteamWorkshopService.download(itemId: itemId, username: username, executable: executable) { line in
+                    self.downloadStatusLine = line
+                }
+                // Stopped just as it finished.
+                guard !Task.isCancelled else { return }
+                downloadResult = result
+            } catch {
+                // After a stop this state may belong to a new download.
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            isDownloading = false
         }
+    }
+
+    /// The panel's Stop. Keeps the link, so it can be tried again.
+    func stopDownload() {
+        guard isDownloading else { return }
+        downloadTask?.cancel()
+        downloadTask = nil
+        isDownloading = false
+        downloadStatusLine = ""
     }
 }

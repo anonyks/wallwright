@@ -6,9 +6,9 @@ All notable changes to Wallwright are documented here. Format follows
 ## [Unreleased]
 
 ### Added
-- A stop button on a downloading card in the six browse sources, and a Stop button for Direct
-  URL downloads. Closing the Direct URL panel during a download now keeps the download on show
-  when it is reopened.
+- A stop button on a downloading card in the six browse sources and Steam Workshop, and a Stop
+  button for Direct URL and the Steam Workshop import panel. Closing either panel during a
+  download now keeps the download on show when it is reopened.
 - Each wallpaper keeps its own clock setup: format, sizes, color, alignment, opacity, seconds,
   24-hour time, Summit line length and position. It is saved as you edit and applied when you
   switch back. Showing the clock and dragging mode stay global.
