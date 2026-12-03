@@ -1118,6 +1118,9 @@ class GlobalSettingsViewModel: ObservableObject {
         // force-unwrapping it here was a real crash vector, not just a theoretical one, since this
         // runs in direct response to a settings change the user can trigger at any time.
         guard let mainScreen = NSScreen.main else { return }
+        // A video's system wallpaper is our lock screen extension. Setting either desktop picture
+        // below would take the lock screen's video away, see `setPlacehoderWallpaper`.
+        guard AppDelegate.shared.wallpaperViewModel.currentWallpaper.project.type != "video" else { return }
         // This fires synchronously on the main thread (this setting's `.sink` has no
         // `.receive(on:)`), and `setDesktopImageURL` is a slow, blocking IPC call to the Dock —
         // same class of bug as the wallpaper-switch lag fixed elsewhere; dispatched off-main here
@@ -1132,16 +1135,7 @@ class GlobalSettingsViewModel: ObservableObject {
                     }
                 }
             } else {
-                // Was independently reconstructing the "static placeholder" filename here
-                // (`staticWP_<hashValue>.tiff`) instead of reusing `setPlacehoderWallpaper` — that
-                // hash-based name stopped matching the file `setPlacehoderWallpaper`'s video branch
-                // actually writes (`staticWP_current.tiff`, fixed deliberately since `.hashValue`
-                // isn't stable across launches) as soon as that fix landed, so this always pointed
-                // macOS at a file that was never created. Confirmed live (2026-08-07): the failure
-                // ("The file doesn't exist") left the menu bar's tint sampling with nothing valid to
-                // read, visible as a washed-out white gradient under the menu bar. Also never
-                // handled the image-wallpaper case at all (only ever looked for a video-only TIFF).
-                // Delegating to the one already-correct implementation fixes both at once.
+                // Through the one implementation that knows each screen's own image.
                 AppDelegate.shared.setPlacehoderWallpaper(with: AppDelegate.shared.wallpaperViewModel.currentWallpaper)
             }
         }
@@ -1221,26 +1215,10 @@ class GlobalSettingsViewModel: ObservableObject {
         PaletteExporter.export(for: newValue)
 
         if newValue.project.type == "video" {
-            // `AerialsInjector.inject()` governs the desktop picture (and lock/idle screen) for a
-            // video wallpaper via its own "aerials" choice in WallpaperAgent's Store plist, always
-            // followed by a `killall WallpaperAgent` restart. `NSWorkspace`'s own separate
-            // `desktopImageURL` registration — what actually drives the menu bar's translucent tint
-            // — is a different channel entirely, but that restart unconditionally clears whatever
-            // it was pointing at, REGARDLESS of whether `setDesktopImageURL` was called before or
-            // after `inject()` started (confirmed live 2026-10-06 by testing both orders directly:
-            // calling it first, the tint still reverted to macOS's own default after the restart;
-            // calling it manually well after the restart had already settled, it stuck and the menu
-            // bar correctly reflected the video's own colors). So this has to run strictly AFTER
-            // `inject()` returns, not before — the exact reverse of this method's own non-video
-            // branch below, where the ordering requirement runs the other way (there,
-            // `AerialsInjector.remove()`'s restart has to settle before the desktop image write, so
-            // that write isn't the thing getting reverted).
-            //
-            // Before this, nothing ever called `setPlacehoderWallpaper` for a video wallpaper at
-            // all, so the tint was left pointing at whatever the last *non-video* wallpaper set (or
-            // macOS's own default if none ever has this session) for as long as the video wallpaper
-            // stayed active — confirmed live as a soft gradient from Apple's own default aerial
-            // bleeding through the menu bar while a completely unrelated video played.
+            // `inject()` first, so that publishing our extension is the last selection made. The
+            // extension is both the desktop and the lock screen wallpaper, so no desktop picture
+            // is set after it (see `setPlacehoderWallpaper`'s video case, which only forgets the
+            // last image).
             DesktopUpdates.applySwitch {
                 let videoURL = newValue.wallpaperDirectory.appending(path: newValue.project.file)
                 AerialsInjector.shared.inject(videoURL: videoURL, name: newValue.project.title)

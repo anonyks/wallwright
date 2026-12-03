@@ -26,6 +26,7 @@ struct GeneralPage: SettingsPage {
             // MARK: macOS
             Section {
                 Toggle("Adjust Menu Bar Color", isOn: $viewModel.settings.adjustMenuBarTint)
+                    .help("For image wallpapers. A video sets the system wallpaper itself.")
             } header: {
                 Label("macOS", systemImage: "apple.logo")
             }

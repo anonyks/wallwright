@@ -58,6 +58,9 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Fixed
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
+- The lock screen video no longer shows as a still picture on the first lock after opening
+  Wallwright or switching wallpapers. Wallwright stopped also setting a still desktop
+  picture for videos, so Adjust Menu Bar Color now applies to image wallpapers only.
 - The lock screen no longer loses frames of a 60fps video during some plays.
 - The lock screen no longer drops its connection to macOS when the Mac wakes or the time
   changes. macOS sends a message about it that Wallwright now answers.

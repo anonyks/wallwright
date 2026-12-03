@@ -261,11 +261,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let wallpaper = wallpaperViewModel.wallpaper(for: WallpaperViewModel.mainScreenId())
             PaletteExporter.export(for: wallpaper)
             DesktopUpdates.applySwitch {
-                // Same ordering as `didCurrentWallpaperChange`'s video branch, and for the same
-                // reason (see its own doc comment) — `inject()` first, including the WallpaperAgent
-                // restart it always ends with, THEN `setPlacehoderWallpaper` so its
-                // `setDesktopImageURL` call is the last thing that happens and isn't wiped out by
-                // that restart.
+                // Same ordering as `didCurrentWallpaperChange`'s video branch: `inject()` first,
+                // so that publishing our extension is the last selection made.
                 let videoURL = wallpaper.wallpaperDirectory.appending(path: wallpaper.project.file)
                 AerialsInjector.shared.inject(videoURL: videoURL, name: wallpaper.project.title)
                 LockScreenExtensionBridge.shared.publish(wallpaper: wallpaper)
@@ -777,104 +774,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastPlaceholderImageURLs: [String: URL] = [:]
     private let lastPlaceholderImageURLsLock = NSLock()
 
-    /// Alternates the video-frame placeholder between two fixed filenames (`staticWP_A.tiff`/
-    /// `staticWP_B.tiff`) instead of always overwriting the exact same one — some of what samples
-    /// this file for the menu bar's tint (see the `adjustMenuBarTint` machinery below) can treat an
-    /// unchanged URL as "nothing to reload" even after its bytes were atomically rewritten. Only
-    /// ever two files exist at a time either way, so this doesn't reintroduce the per-launch file
-    /// leak the original fixed-filename choice was deliberately avoiding (see the comment where
-    /// it's used).
-    private var usePlaceholderFilenameA = true
-
     func setPlacehoderWallpaper(with wallpaper: WEWallpaper) {
         switch wallpaper.project.type {
         case "video":
-            // `.appending(path:)`, not `.appending(component:)` — matches every other place this
-            // exact directory+file join happens in this file (and the rest of the app).
-            // `.appending(component:)` treats the whole string as one literal path component,
-            // percent-escaping any `/` in it — a package whose `project.file` points into a
-            // subfolder (real for some Wallpaper Engine packages, which don't all keep their media
-            // flat) would produce a URL for a single file literally named e.g. "video%2Fscene.mp4",
-            // which doesn't exist, silently failing to generate the desktop placeholder.
-            let asset = AVURLAsset(url: wallpaper.wallpaperDirectory.appending(path: wallpaper.project.file))
-            let imageGenerator = AVAssetImageGenerator(asset: asset)
-            imageGenerator.appliesPreferredTrackTransform = true
-            // Nothing downstream (Dock's menu-bar tint sampling, System Settings' wallpaper
-            // thumbnail) needs more than this — uncapped, a 4K source produces a multi-ten-MB
-            // uncompressed TIFF on every single wallpaper switch for zero visible benefit.
-            imageGenerator.maximumSize = CGSize(width: 1920, height: 1080)
-
-            // Blocks the calling thread until `setDesktopImageURL` below has actually been called —
-            // every caller of this case already runs on a background queue (see this method's own
-            // doc comment), so blocking here is safe, and `didCurrentWallpaperChange`'s video branch
-            // needs this write to land and fully finish *before* it calls `AerialsInjector.inject()`
-            // (see that call site's own comment for why the ordering matters: whichever of the two
-            // writes to WallpaperAgent's Store plist happens last is the one that sticks).
-            let semaphore = DispatchSemaphore(value: 0)
-            let time = CMTimeMake(value: 1, timescale: 1) // 第一帧的时间
-            imageGenerator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cgImage, _, _, error in
-                if let error = error {
-                    WWLog.app.error("Failed to generate placeholder thumbnail frame: \(error)")
-                    semaphore.signal()
-                } else if let cgImage = cgImage {
-                    // Build the TIFF data directly from the CGImage via NSBitmapImageRep, not by
-                    // wrapping it in a zero-sized NSImage first and asking for .tiffRepresentation
-                    // — that indirection was producing a corrupted (grayscale, partially mirrored)
-                    // render, visible as the "hero" preview and "Your Photos" entry in System
-                    // Settings' Wallpaper pane. AerialsInjector's own thumbnail generation uses
-                    // this same direct NSBitmapImageRep path and has never shown this problem.
-                    let rep = NSBitmapImageRep(cgImage: cgImage)
-                    // LZW is lossless (unlike the corrupted-render regression this whole method's
-                    // NSBitmapImageRep path was already written to avoid — see the comment above),
-                    // just compressed — cuts the written file size substantially with no quality
-                    // loss on top of the `maximumSize` cap above.
-                    if let data = rep.representation(using: .tiff, properties: [.compressionMethod: NSBitmapImageRep.TIFFCompression.lzw.rawValue]) {
-                        do {
-                            // Alternates between two fixed filenames rather than always the same
-                            // one — see `usePlaceholderFilenameA`'s own doc comment for why. Still
-                            // bounded to exactly two files, never growing further: Swift's
-                            // `.hashValue` is randomized per process launch, not stable, so hashing
-                            // into the name here would leak a new file (and a new macOS "recently
-                            // used wallpaper" entry) on every single app launch instead of reusing
-                            // (at most) two.
-                            self.usePlaceholderFilenameA.toggle()
-                            let filename = self.usePlaceholderFilenameA ? "staticWP_A.tiff" : "staticWP_B.tiff"
-                            let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: filename)
-                            try data.write(to: url, options: .atomic)
-                            // `generateCGImagesAsynchronously`'s completion handler runs on an
-                            // arbitrary AVFoundation-internal queue, not necessarily main —
-                            // `NSScreen.screens` and `setDesktopImageURL` are AppKit/Dock-IPC calls
-                            // with no such guarantee. Unlike the "image" branch's deliberately
-                            // synchronous `setDesktopImageURL` (see its own comment — that one stays
-                            // put specifically to avoid racing a *different* call site's own async
-                            // dispatch), this isn't about ordering against another caller; it's
-                            // purely about not touching main-thread-affinity APIs from whatever
-                            // background thread AVFoundation happens to call back on.
-                            DispatchQueue.main.async {
-                                for screen in NSScreen.screens {
-                                    do {
-                                        try NSWorkspace.shared.setDesktopImageURL(url, for: screen)
-                                    } catch {
-                                        WWLog.app.error("Failed to set placeholder desktop image for screen: \(error)")
-                                    }
-                                }
-                                semaphore.signal()
-                            }
-                        } catch {
-                            WWLog.app.error("Failed to write placeholder thumbnail to disk: \(error)")
-                            semaphore.signal()
-                        }
-                    } else {
-                        semaphore.signal()
-                    }
-                } else {
-                    semaphore.signal()
-                }
-            }
-            // See the semaphore's own doc comment just above: callers that need this write to have
-            // actually landed before doing anything else (`didCurrentWallpaperChange`'s video
-            // branch) rely on this method not returning until it has.
-            semaphore.wait()
+            // No still desktop picture for a video. `LockScreenExtensionBridge` selects our
+            // extension as both the desktop and the lock screen wallpaper, and setting a desktop
+            // picture after that splits the two: macOS then runs its own image wallpaper beside
+            // ours and the lock screen stays still until something selects ours again. Reported
+            // 2026-12-03; both still locks in that day's log had the image provider running, the
+            // moving one didn't.
+            //
+            // The video takes over the system wallpaper, so an image has to be set again later
+            // even if it was the last one set here.
+            lastPlaceholderImageURLsLock.lock()
+            lastPlaceholderImageURLs.removeAll()
+            lastPlaceholderImageURLsLock.unlock()
         case "image":
             // Already a directly-settable desktop picture — no frame-grab, no TIFF re-encode,
             // no intermediate cache file needed (unlike video, which has to be decoded into a
