@@ -91,6 +91,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static var shared = AppDelegate()
     
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before anything can set a wallpaper. In `applicationDidFinishLaunching` this raced the
+        // first publish, which `GlobalSettingsService` starts from the same notification.
+        saveCurrentWallpaper()
+
         // Constructed here, first thing — `MainWindowController` (built at the bottom of this same
         // method) hosts `TopTabBar`/`InboxView`, both of which read `AppDelegate.shared.inboxLinksStore`
         // from a SwiftUI property initializer the moment they're constructed. Confirmed live: leaving
@@ -226,7 +230,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             reason: "Continuous video wallpaper playback"
         )
 
-        saveCurrentWallpaper()
         // Skip for video wallpapers, same as didCurrentWallpaperChange does — calling
         // setDesktopImageURL for a video creates a second, competing wallpaper choice that fights
         // AerialsInjector's own registration (root-caused earlier: the aerials extension launches
@@ -734,25 +737,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         globalSettingsViewModel.save()
     }
     
+    /// Remembers the desktop picture the user has now, for quit to put back.
     func saveCurrentWallpaper() {
-        // Both can legitimately be nil (no main screen during a display reconfiguration/sleep-wake
-        // transition; no desktop image URL for some system wallpaper configurations e.g. a solid
-        // color) — force-unwrapping either was a real, if rare, crash vector. Bailing out here just
-        // skips this save; the next call (this runs periodically elsewhere) picks it up normally.
+        // Both can be nil: no main screen during a display change, no picture URL for some system
+        // wallpapers. The saved one then stays.
         guard let mainScreen = NSScreen.main,
-              let osWallpaper = NSWorkspace.shared.desktopImageURL(for: mainScreen)
+              let current = NSWorkspace.shared.desktopImageURL(for: mainScreen),
+              let picture = Self.desktopPictureToRemember(
+                current,
+                ownWallpaperSelected: LockScreenExtensionBridge.shared.isCurrentlySelected()
+                    || AerialsInjector.shared.isCurrentlySelected(),
+                ownDirectories: [FileManager.default.wallpapersDirectory, Bundle.main.bundleURL])
         else { return }
-        var wallpaper: URL {
-            if let wallpaper = UserDefaults.standard.url(forKey: "OSWallpaper") {
-                if wallpaper != osWallpaper {
-                    if !wallpaper.lastPathComponent.contains("staticWP") {
-                        return wallpaper
-                    }
-                }
-            }
-            return osWallpaper
+        UserDefaults.standard.set(picture, forKey: "OSWallpaper")
+    }
+
+    /// The picture to remember, or nil if `current` isn't the user's own. A quit that never ran
+    /// its cleanup (crash, force quit) leaves Wallwright's wallpaper in place: for a video, macOS
+    /// then reports its default picture, and for an image, the file in Wallwright's library.
+    ///
+    /// This used to keep the first picture ever saved, so quitting put that one back even after
+    /// the user had chosen another.
+    nonisolated static func desktopPictureToRemember(
+        _ current: URL, ownWallpaperSelected: Bool, ownDirectories: [URL]
+    ) -> URL? {
+        guard !ownWallpaperSelected, !current.lastPathComponent.contains("staticWP") else { return nil }
+        let path = current.standardizedFileURL.path
+        let isOwnFile = ownDirectories.contains { directory in
+            var prefix = directory.standardizedFileURL.path
+            if !prefix.hasSuffix("/") { prefix += "/" }
+            return path.hasPrefix(prefix)
         }
-        UserDefaults.standard.set(wallpaper, forKey: "OSWallpaper")
+        return isOwnFile ? nil : current
     }
     
     /// Guards the image branch below against redundant `setDesktopImageURL` calls — see its own

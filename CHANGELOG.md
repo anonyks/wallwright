@@ -58,6 +58,8 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Fixed
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
+- Quitting Wallwright puts back the desktop picture you had when you opened it. It used to
+  keep the first picture it ever saved, even after you had chosen another.
 - Opening Wallwright or switching to a video no longer deletes the other files in macOS's
   aerial wallpaper folders. Apple's aerial videos you downloaded were removed, and macOS
   downloaded the aerial thumbnails again each time. Wallwright now deletes only its own files.

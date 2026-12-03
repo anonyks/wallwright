@@ -280,9 +280,10 @@ final class LockScreenExtensionBridge {
     /// genuinely untouched auto-idle lock (no `assetManager`/fallback log lines at all, vs. the
     /// previous "Screen saver is not supported... falling back to system default" on every one).
     /// Cheap existing-state check `publish(imageURL:videoURL:)` uses to decide whether a restart
-    /// is actually necessary — reads `SystemDefault` only (every slot this bridge writes is set to
-    /// the same value in one call, so checking one is representative of all of them).
-    private func isCurrentlySelected() -> Bool {
+    /// is actually necessary, and `AppDelegate.saveCurrentWallpaper` to tell whose wallpaper is
+    /// set. Reads `SystemDefault` only (every slot this bridge writes is set to the same value in
+    /// one call, so checking one is representative of all of them).
+    func isCurrentlySelected() -> Bool {
         let storeURL = URL(fileURLWithPath: storePath)
         guard let data = try? Data(contentsOf: storeURL),
             let store = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)

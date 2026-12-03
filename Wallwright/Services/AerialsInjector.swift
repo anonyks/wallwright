@@ -164,6 +164,17 @@ final class AerialsInjector {
         return isWallpaperAgentRunning()
     }
 
+    /// True if the system's default wallpaper slot is the aerial we registered.
+    func isCurrentlySelected() -> Bool {
+        guard let uuid = aerialsAssetID,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: storePath)),
+              let store = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+                  as? [String: Any],
+              let linked = (store["SystemDefault"] as? [String: Any])?["Linked"] as? [String: Any]
+        else { return false }
+        return Self.isStaleAerialSlot(linked, assetID: uuid)
+    }
+
     private static func currentOSBuild() -> String {
         var size = 0
         sysctlbyname("kern.osversion", nil, &size, nil, 0)
