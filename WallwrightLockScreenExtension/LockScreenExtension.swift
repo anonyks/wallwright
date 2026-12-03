@@ -81,6 +81,15 @@ private final class LockScreenXPCHandler: NSObject, WallpaperExtensionXPCProtoco
         WallpaperPrivateRuntime.log("selectedChoicesDidChange called")
         reply(nil)
     }
+
+    /// macOS announces that the Mac woke or the clock jumped. Nothing here has to act on it,
+    /// but it has to be answered: while this method was missing, the message was rejected and
+    /// WallpaperAgent dropped the connection (13 rejected messages, 13 drops, 2026-11-28 to
+    /// 12-03).
+    func handleNotification(withNamed name: String?, reply: @escaping (Error?) -> Void) {
+        WallpaperPrivateRuntime.log("Wallpaper host notification: \(name ?? "unnamed")")
+        reply(nil)
+    }
 }
 
 private struct LockScreenAppExtensionConfiguration: AppExtensionConfiguration {

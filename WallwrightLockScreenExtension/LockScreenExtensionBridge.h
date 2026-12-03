@@ -28,4 +28,6 @@
 - (void)provideSettingsViewModelsWithContentTypes:(id)types reply:(void (^)(id, NSError *))reply;
 - (void)isChoiceDownloadedWith:(id)choiceID reply:(void (^)(BOOL, NSError *))reply;
 - (void)selectedChoicesDidChangeFor:(id)identifier reply:(void (^)(NSError *))reply;
+// Signature read from the system's own protocol (WallpaperExtensionKit, macOS 27.2).
+- (void)handleNotificationWithNamed:(NSString *)name reply:(void (^)(NSError *))reply;
 @end
