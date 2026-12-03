@@ -58,6 +58,9 @@ All notable changes to Wallwright are documented here. Format follows
 
 ### Fixed
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
+- Opening Wallwright or switching to a video no longer deletes the other files in macOS's
+  aerial wallpaper folders. Apple's aerial videos you downloaded were removed, and macOS
+  downloaded the aerial thumbnails again each time. Wallwright now deletes only its own files.
 - The lock screen video no longer shows as a still picture on the first lock after opening
   Wallwright or switching wallpapers. Wallwright stopped also setting a still desktop
   picture for videos, so Adjust Menu Bar Color now applies to image wallpapers only.

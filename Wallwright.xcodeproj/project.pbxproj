@@ -14,6 +14,7 @@
 		EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */; };
 		EE00000000000000000000B3 /* DownloadStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B4 /* DownloadStopTests.swift */; };
 		EE00000000000000000000B5 /* SteamStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B6 /* SteamStopTests.swift */; };
+		EE00000000000000000000B7 /* AerialsCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B8 /* AerialsCleanupTests.swift */; };
 		EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A4 /* SourceParsingTests.swift */; };
 		EE000000000000000000009F /* DownloadProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A0 /* DownloadProgressTests.swift */; };
 		EE000000000000000000009D /* VideoFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE000000000000000000009E /* VideoFitTests.swift */; };
@@ -265,6 +266,7 @@
 		EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImagePreviewRepairTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B4 /* DownloadStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadStopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B6 /* SteamStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SteamStopTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000B8 /* AerialsCleanupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AerialsCleanupTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A4 /* SourceParsingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceParsingTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A0 /* DownloadProgressTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadProgressTests.swift; sourceTree = "<group>"; };
 		EE000000000000000000009E /* VideoFitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoFitTests.swift; sourceTree = "<group>"; };
@@ -734,6 +736,7 @@
 				EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */,
 				EE00000000000000000000B4 /* DownloadStopTests.swift */,
 				EE00000000000000000000B6 /* SteamStopTests.swift */,
+				EE00000000000000000000B8 /* AerialsCleanupTests.swift */,
 				EE00000000000000000000A4 /* SourceParsingTests.swift */,
 				EE00000000000000000000A0 /* DownloadProgressTests.swift */,
 				EE000000000000000000009E /* VideoFitTests.swift */,
@@ -1045,6 +1048,7 @@
 				EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */,
 				EE00000000000000000000B3 /* DownloadStopTests.swift in Sources */,
 				EE00000000000000000000B5 /* SteamStopTests.swift in Sources */,
+				EE00000000000000000000B7 /* AerialsCleanupTests.swift in Sources */,
 				EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */,
 				EE000000000000000000009F /* DownloadProgressTests.swift in Sources */,
 				EE000000000000000000009D /* VideoFitTests.swift in Sources */,

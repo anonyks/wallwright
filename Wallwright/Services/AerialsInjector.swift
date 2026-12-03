@@ -218,6 +218,11 @@ final class AerialsInjector {
         let osChanged = UserDefaults.standard.string(forKey: "AerialsLastOSBuild") != currentOSBuild
         let videoChanged = videoURL != previousInjectedURL || srcSize != lastInjectedSourceSize || !previousDestExists || osChanged
 
+        // Read before `updateEntriesJSON` below replaces our manifest entry: together with the
+        // saved ID, these are the only files in the aerials folders that are ours to delete.
+        var ownedIDs = Self.ownAssetIDs(inManifest: readEntriesJSON() ?? [:], categoryID: categoryID)
+        if let previousUUID { ownedIDs.insert(previousUUID) }
+
         // Mint a FRESH asset UUID whenever the video content actually changes, rather than reusing
         // the previous one. Confirmed live (2026-07-31): reusing the same UUID across genuinely
         // different video files left macOS's own menu-bar-tint sampling showing the *previous*
@@ -261,6 +266,10 @@ final class AerialsInjector {
 
         guard updateEntriesJSON(assetID: uuid, videoName: name) else {
             WWLog.aerial.error("AerialsInjector: failed to update entries.json")
+            // Nothing records a newly minted ID yet, so no later pass could tell these are ours.
+            if uuid != previousUUID {
+                Self.removeAssetFiles(ids: [uuid], videosDir: videosDir, thumbsDir: thumbsDir)
+            }
             return
         }
         guard updateWallpaperStore(assetID: uuid) else {
@@ -270,7 +279,7 @@ final class AerialsInjector {
 
         aerialsAssetID = uuid
         UserDefaults.standard.set(currentOSBuild, forKey: "AerialsLastOSBuild")
-        pruneOrphanedAssets(keeping: uuid)
+        Self.removeAssetFiles(ids: ownedIDs.subtracting([uuid]), videosDir: videosDir, thumbsDir: thumbsDir)
 
         // Always restart, even when the video itself is unchanged (e.g. a health-check
         // re-injection after some external cache reset) — WallpaperAgent's aerials extension
@@ -441,18 +450,26 @@ final class AerialsInjector {
         return true
     }
 
-    /// Deletes any video/thumbnail files in the aerials cache that aren't the current asset.
-    /// A single reused UUID means normal operation never creates more than one of each — these
-    /// are leftovers from before that reuse was in place, when every wallpaper switch minted a
-    /// fresh UUID and never cleaned up the old one (confirmed live: 3 orphaned `.mov` files
-    /// totaling ~740MB had accumulated this way). Runs on every inject, so it can't reaccumulate.
-    private func pruneOrphanedAssets(keeping uuid: String) {
+    // MARK: - Own files
+
+    /// IDs of the manifest's assets in our own category.
+    static func ownAssetIDs(inManifest entries: [String: Any], categoryID: String) -> Set<String> {
+        let assets = entries["assets"] as? [[String: Any]] ?? []
+        return Set(assets.compactMap { asset in
+            guard (asset["categories"] as? [String])?.contains(categoryID) == true else { return nil }
+            return asset["id"] as? String
+        })
+    }
+
+    /// Deletes the video and thumbnail of each given asset, and nothing else. Both folders belong
+    /// to macOS and hold Apple's own aerials, including videos the user downloaded. Removing every
+    /// file that wasn't the current asset, as this used to, deleted all of those on each wallpaper
+    /// switch and made macOS download the thumbnails again (confirmed 2026-12-03).
+    static func removeAssetFiles(ids: Set<String>, videosDir: String, thumbsDir: String) {
         let fm = FileManager.default
-        for (dir, ext) in [(videosDir, "mov"), (thumbsDir, "png")] {
-            guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-            for entry in entries where entry.hasSuffix(".\(ext)") && entry != "\(uuid).\(ext)" {
-                try? fm.removeItem(atPath: (dir as NSString).appendingPathComponent(entry))
-            }
+        for id in ids where UUID(uuidString: id) != nil {
+            try? fm.removeItem(atPath: (videosDir as NSString).appendingPathComponent("\(id).mov"))
+            try? fm.removeItem(atPath: (thumbsDir as NSString).appendingPathComponent("\(id).png"))
         }
     }
 
@@ -538,18 +555,17 @@ final class AerialsInjector {
 
     // MARK: - entries.json
 
+    private func readEntriesJSON() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: entriesPath)) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     private func updateEntriesJSON(assetID: String, videoName: String) -> Bool {
         let fm = FileManager.default
         let manifestDir = (entriesPath as NSString).deletingLastPathComponent
         try? fm.createDirectory(atPath: manifestDir, withIntermediateDirectories: true)
 
-        var entries: [String: Any]
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: entriesPath)),
-           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            entries = parsed
-        } else {
-            entries = ["version": 1, "categories": [] as [Any], "assets": [] as [Any]]
-        }
+        var entries = readEntriesJSON() ?? ["version": 1, "categories": [] as [Any], "assets": [] as [Any]]
 
         var categories = entries["categories"] as? [[String: Any]] ?? []
         var assets = entries["assets"] as? [[String: Any]] ?? []
