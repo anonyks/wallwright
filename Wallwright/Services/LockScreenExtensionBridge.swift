@@ -231,10 +231,9 @@ final class LockScreenExtensionBridge {
     /// special bridging for `com.apple.wallpaper`-protocol extensions specifically (confirmed:
     /// `WallpaperAerialsExtension.appex`'s own Info.plist declares only that one extension point,
     /// no separate classic-screensaver declaration, yet AerialsInjector's own trick has always
-    /// worked). Deliberately does NOT do its own save/restore of the prior module — AerialsInjector
-    /// already did that (and remembers the TRUE pre-session original) earlier in this same call,
-    /// so `remove()` leaves the screensaver module alone entirely and lets AerialsInjector's own
-    /// restore (which runs right before it at every real call site) be the single source of truth.
+    /// worked). Saving and restoring the user's own module stays with `AerialsInjector`, whose
+    /// restore runs right before `remove()` at every real call site. `rememberScreensaver` is asked
+    /// for here too, in case the injection failed before it got that far.
     private func configureScreensaverForWallwright() {
         let extensionPath = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Extensions/WallwrightLockScreenExtension.appex").path
@@ -242,8 +241,9 @@ final class LockScreenExtensionBridge {
             (CFPreferencesCopyValue(
                 "moduleDict" as CFString, "com.apple.screensaver" as CFString,
                 kCFPreferencesCurrentUser, kCFPreferencesCurrentHost
-            ) as? [String: String])?["path"] ?? ""
+            ) as? [String: Any])?["path"] as? String
         guard currentPath != extensionPath else { return }
+        AerialsInjector.shared.rememberScreensaver()
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
         task.arguments = [

@@ -378,7 +378,12 @@ final class AerialsInjector {
 
     /// Removes the injected aerial (e.g. when the current wallpaper is no longer a video).
     func remove() {
-        guard let uuid = aerialsAssetID else { return }
+        // Even with no aerial registered: an injection that failed early can leave the lock screen
+        // bridge's screensaver override in place with the user's module saved.
+        guard let uuid = aerialsAssetID else {
+            restorePreviousScreensaverIfNeeded()
+            return
+        }
         stopHealthMonitoring()
         let fm = FileManager.default
         try? fm.removeItem(atPath: (videosDir as NSString).appendingPathComponent("\(uuid).mov"))
@@ -486,41 +491,60 @@ final class AerialsInjector {
 
     // MARK: - Screensaver module
 
-    /// The screensaver module selected before Wallwright ever pointed it at Aerials — saved once,
-    /// the first time a video wallpaper takes over the screensaver, and restored once no video
-    /// wallpaper needs it anymore (see `restorePreviousScreensaverIfNeeded`). An empty dictionary
-    /// (rather than nil) marks "there was no explicit prior selection" as distinct from "never saved
-    /// anything yet", so restore can tell those two cases apart.
-    private var savedScreensaverModuleDict: [String: String]? {
-        get { UserDefaults.standard.dictionary(forKey: "AerialsSavedScreensaverModuleDict") as? [String: String] }
+    private static let screensaverDomain = "com.apple.screensaver" as CFString
+    private static let screensaverKey = "moduleDict" as CFString
+
+    /// The screensaver module the user had before Wallwright took it over: saved before the first
+    /// override, restored once no video wallpaper needs it (see `restorePreviousScreensaverIfNeeded`).
+    /// An empty dictionary means "nothing to put back", nil means "not saved yet". The values keep
+    /// their own types: macOS stores `type` as a number, and reading the module as text-only failed
+    /// for any such setting, so it was saved as empty and lost.
+    private var savedScreensaverModuleDict: [String: Any]? {
+        get { UserDefaults.standard.dictionary(forKey: "AerialsSavedScreensaverModuleDict") }
         set { UserDefaults.standard.set(newValue, forKey: "AerialsSavedScreensaverModuleDict") }
+    }
+
+    private static func currentScreensaverModule() -> [String: Any]? {
+        // The ByHost domain, where macOS keeps the active module. `UserDefaults` can't read it.
+        CFPreferencesCopyValue(
+            screensaverKey, screensaverDomain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost
+        ) as? [String: Any]
+    }
+
+    static func isWallwrightScreensaver(_ module: [String: Any]) -> Bool {
+        (module["path"] as? String)?.hasSuffix("/WallwrightLockScreenExtension.appex") == true
+    }
+
+    /// What to save as the user's own module. Never Wallwright's: it was once saved as the
+    /// "previous" screensaver, so restoring changed nothing and each launch saved it again
+    /// (confirmed 2026-12-04).
+    static func screensaverToRemember(_ current: [String: Any]?) -> [String: Any] {
+        guard let current, !isWallwrightScreensaver(current) else { return [:] }
+        return current
+    }
+
+    /// What to put back for a saved value, or nil to remove the setting and leave macOS to its
+    /// default. That includes a saved Wallwright module from before the rule above.
+    static func screensaverToRestore(_ saved: [String: Any]) -> [String: Any]? {
+        guard saved["path"] is String, !isWallwrightScreensaver(saved) else { return nil }
+        return saved
+    }
+
+    /// Call before pointing the screensaver anywhere. Only the first call saves: later ones would
+    /// find our own override in place.
+    func rememberScreensaver() {
+        guard savedScreensaverModuleDict == nil else { return }
+        savedScreensaverModuleDict = Self.screensaverToRemember(Self.currentScreensaverModule())
     }
 
     /// Points the classic screensaver module at Apple's own aerials extension, so the lock-screen
     /// screensaver phase plays our injected video instead of whatever module was selected before.
     private func configureScreensaverForAerials() {
         let aerialsPath = "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex"
-        // `UserDefaults(suiteName:)` reads the plain per-user domain
-        // (`~/Library/Preferences/com.apple.screensaver.plist`), but macOS actually keeps the
-        // active screensaver module selection in the ByHost domain — the exact one the write below
-        // already targets via `-currentHost write`. Reading through `UserDefaults` here was
-        // domain-mismatched with that write and always came back nil, so the "save what was
-        // selected before we override it" step below saved an empty dictionary instead of the
-        // user's real prior choice — confirmed by the mismatch between this read and the write just
-        // a few lines down. `CFPreferencesCopyValue` with `kCFPreferencesCurrentHost` reads the same
-        // ByHost domain the `defaults -currentHost` CLI does.
-        let currentModuleDict = CFPreferencesCopyValue(
-            "moduleDict" as CFString, "com.apple.screensaver" as CFString,
-            kCFPreferencesCurrentUser, kCFPreferencesCurrentHost
-        ) as? [String: String]
-        let currentModule = currentModuleDict?["path"] ?? ""
-        guard currentModule != aerialsPath else { return }
-
-        // Only save on the FIRST override — a later call while our own aerials dict is already
-        // active (caught by the guard above) would otherwise clobber the real saved value.
-        if savedScreensaverModuleDict == nil {
-            savedScreensaverModuleDict = currentModuleDict ?? [:]
-        }
+        // Before the check below: a user whose own screensaver is Apple's aerials would otherwise
+        // have nothing saved, and keep Wallwright's after quitting.
+        rememberScreensaver()
+        guard Self.currentScreensaverModule()?["path"] as? String != aerialsPath else { return }
 
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
@@ -535,33 +559,20 @@ final class AerialsInjector {
         task.waitUntilExit()
     }
 
-    /// Restores whatever screensaver module the user had selected before `configureScreensaverForAerials`
-    /// last overrode it. Called from `remove()` — without this, switching from a video wallpaper back
-    /// to a static image left the *screensaver* still pointed at the now-empty Aerials extension:
-    /// confirmed live, a manual lock showed the image fine (that path just reads the synced desktop
-    /// picture), but an idle-triggered auto-lock goes through the screensaver phase first, which had
-    /// nothing left to play. No-ops if we never overrode it (or already restored it).
+    /// Restores the screensaver module saved by `rememberScreensaver`. Without this, switching from
+    /// a video wallpaper back to a static image left the *screensaver* still pointed at the
+    /// now-empty video extension: confirmed live, a manual lock showed the image fine (that path
+    /// just reads the synced desktop picture), but an idle-triggered auto-lock goes through the
+    /// screensaver phase first, which had nothing left to play. No-ops if nothing was saved.
     private func restorePreviousScreensaverIfNeeded() {
         guard let saved = savedScreensaverModuleDict else { return }
         savedScreensaverModuleDict = nil
-
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        if let name = saved["moduleName"], let path = saved["path"] {
-            task.arguments = [
-                "-currentHost", "write", "com.apple.screensaver",
-                "moduleDict", "-dict",
-                "moduleName", name,
-                "path", path,
-                "type", saved["type"] ?? "0",
-            ]
-        } else {
-            // No explicit selection existed before we overrode it — delete our override entirely
-            // rather than fabricate one, letting macOS fall back to whatever it normally would.
-            task.arguments = ["-currentHost", "delete", "com.apple.screensaver", "moduleDict"]
-        }
-        try? task.run()
-        task.waitUntilExit()
+        // Not through `/usr/bin/defaults`, which would write the module's number back as text.
+        // A nil value removes the setting.
+        CFPreferencesSetValue(
+            Self.screensaverKey, Self.screensaverToRestore(saved) as CFPropertyList?,
+            Self.screensaverDomain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        CFPreferencesSynchronize(Self.screensaverDomain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
     }
 
     // MARK: - entries.json
