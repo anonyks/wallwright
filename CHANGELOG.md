@@ -66,6 +66,9 @@ All notable changes to Wallwright are documented here. Format follows
   method left there.
 
 ### Fixed
+- Importing a wallpaper package could delete files outside it. The package's own description says
+  which video and preview files to convert or remove, and those names could lead anywhere on the
+  Mac. A package that names or links to files outside its own folder is now refused.
 - After a video was cropped, the lock screen kept the uncropped picture as the still shown before
   the video starts.
 - The still shown on the lock screen until the video starts was only 640 pixels wide, so it looked

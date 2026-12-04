@@ -8,7 +8,8 @@
 //  any other future source that hands over a complete package rather than raw media. Video/image
 //  packages are imported as-is; scene packages are downgraded to a static image via SceneFallback
 //  (see its own doc comment); anything else is rejected: see `preparePending`'s type check,
-//  `WEProject.isSupportedType`/`isImportableType`.
+//  `WEProject.isSupportedType`/`isImportableType`. So is a package that reaches outside its own
+//  folder: see `requireSelfContained`.
 //
 
 import AppKit
@@ -45,6 +46,7 @@ enum PackageImportError: LocalizedError {
     case missingProjectFile
     case previewLoadFailed
     case unsupportedType(String)
+    case reachesOutside
 
     var errorDescription: String? {
         switch self {
@@ -54,6 +56,8 @@ enum PackageImportError: LocalizedError {
             return "Couldn't load this wallpaper's preview image"
         case .unsupportedType(let type):
             return "This wallpaper is a \"\(type)\" type — Wallwright only supports video and image wallpapers."
+        case .reachesOutside:
+            return "This package names or links to files outside its own folder, so it wasn't imported."
         }
     }
 }
@@ -69,6 +73,7 @@ enum PackageImporter {
         guard project.isImportableType else {
             throw PackageImportError.unsupportedType(project.type)
         }
+        try requireSelfContained(project, in: directory)
         // Downsampled at decode time, not loaded full-size — a third-party package (e.g. a Steam
         // Workshop download) ships its own preview image, which can be arbitrarily large and isn't
         // something this app generated or controls the size of.
@@ -129,6 +134,9 @@ enum PackageImporter {
                 try? fm.removeItem(at: destination)
                 return false
             }
+            // Asked again, of the copy and the names about to be acted on: what `preparePending`
+            // looked at may have changed since.
+            try requireSelfContained(project, in: destination)
             project.title = finalTitle
             project.tags = pending.tags.isEmpty ? nil : pending.tags
             project.sourceProvider = pending.sourceProvider
@@ -237,5 +245,38 @@ enum PackageImporter {
             try? fm.removeItem(at: destination)
             return false
         }
+    }
+
+    /// A package comes from someone else, and importing it reads, converts, moves and deletes the
+    /// files its project.json names. So both names have to lead to something inside the package,
+    /// and the package can't hold a link, which leads wherever it likes whatever it's called.
+    private static func requireSelfContained(_ project: WEProject, in directory: URL) throws {
+        guard leadsInside(project.file), leadsInside(project.preview), try !holdsLink(directory) else {
+            throw PackageImportError.reachesOutside
+        }
+    }
+
+    /// Whether `path`, followed from a folder, stays below it all the way. Read byte by byte, as
+    /// the file system reads it: to Swift a "/" followed by a combining mark is one character, and
+    /// no separator.
+    static func leadsInside(_ path: String) -> Bool {
+        guard !path.utf8.contains(0) else { return false }
+        var depth = 0
+        for part in path.utf8.split(separator: UInt8(ascii: "/")) where !part.elementsEqual(".".utf8) {
+            depth += part.elementsEqual("..".utf8) ? -1 : 1
+            if depth < 0 { return false }
+        }
+        return depth > 0
+    }
+
+    /// Whether the folder, or anything in it, is a symbolic link.
+    private static func holdsLink(_ directory: URL) throws -> Bool {
+        let fm = FileManager.default
+        func isLink(_ path: String) throws -> Bool {
+            try fm.attributesOfItem(atPath: path)[.type] as? FileAttributeType == .typeSymbolicLink
+        }
+        // The folder first: listing what's in it would follow it.
+        if try isLink(directory.path) { return true }
+        return try fm.subpathsOfDirectory(atPath: directory.path).contains { try isLink(directory.path + "/" + $0) }
     }
 }
