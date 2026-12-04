@@ -76,6 +76,8 @@ All notable changes to Wallwright are documented here. Format follows
 - Closing the YouTube import window with its Close button during a download no longer forgets
   the download. It stayed running out of sight, and a second one could be started over it.
 - The YouTube import window was too short with Trim open, which squeezed its contents.
+- Short videos froze briefly on the lock screen each time they started over. A video shorter
+  than two minutes is now lined up several times over, so it starts over far less often.
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - Quitting Wallwright, or switching to an image, no longer leaves Wallwright as your screen
   saver. It could remember itself as your previous screen saver, or fail to remember yours.

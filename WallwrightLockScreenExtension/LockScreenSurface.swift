@@ -16,8 +16,8 @@
 //  - M1, live video (`applyVideo`): `AVPlayerItemVideoOutput` pulls decoded frames as
 //    IOSurface-backed `CVPixelBuffer`s directly — no per-frame CGImage/CPU copy, unlike M0's
 //    one-time still. The poster image from `applyImage` stays on screen until the first real
-//    video frame is ready, then frames replace it on a timer matching the video's frame rate (see
-//    `sourceFrameRate`'s own doc comment).
+//    video frame is ready, then frames replace it on a timer set from the video's frame rate (see
+//    `LockScreenLoop.askRate`).
 //
 
 import AVFoundation
@@ -117,8 +117,8 @@ final class LockScreenSurface {
     /// loads), then starts pulling live decoded frames from `relativeVideoName` once playback
     /// actually produces them. Muted unconditionally — matches every other "lock screen/
     /// background" decode path in this app (see `VideoWallpaperViewModel`), nobody expects sound
-    /// from behind the lock screen. Loops via the same `AVPlayerItemDidPlayToEndTime` + seek-to-
-    /// zero pattern already proven in `VideoWallpaperViewModel.swift`.
+    /// from behind the lock screen. Loops by seeking to zero at the end of the item, which holds
+    /// several passes of a short video (see `LockScreenLoop`).
     func applyVideo(
         relativeVideoName: String, relativePosterName: String, stillOnBattery: Bool, batteryStillName: String?
     ) throws {
@@ -148,7 +148,7 @@ final class LockScreenSurface {
         loggedFirstFrame = false
         pullAttempts = 0
         pullFailures = 0
-        let item = Self.videoOnlyItem(url: url)
+        let item = LockScreenLoop.item(url: url)
         let sourceRate = AVURLAsset(url: url).tracks(withMediaType: .video).first?.nominalFrameRate ?? 0
         sourceFrameRate = sourceRate > 0 ? Double(sourceRate) : 30
         // Same cap `VideoWallpaperViewModel` already applies to the desktop player — without it,
@@ -255,7 +255,7 @@ final class LockScreenSurface {
         framesShown = 0
         timerStartedAt = Date()
         timerRate = targetFrameRate()
-        let timer = Timer(timeInterval: 1 / Self.askRate(showing: timerRate, of: sourceFrameRate), repeats: true) {
+        let timer = Timer(timeInterval: 1 / LockScreenLoop.askRate(showing: timerRate, of: sourceFrameRate), repeats: true) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.pullVideoFrame() }
         }
@@ -284,18 +284,6 @@ final class LockScreenSurface {
 
     private func targetFrameRate() -> Double {
         min(sourceFrameRate, Self.isOnBattery() ? 30 : 60)
-    }
-
-    /// How often to ask the video for a new frame. Asking just as often as a 60fps video makes
-    /// them, the two can fall into step so that one frame is missed and the next has already
-    /// passed it. Measured 2026-12-02 in a windowless copy of this player on a 4096x2304 file:
-    /// 7 of 31 runs lost frames (down to 39fps of 60); asking twice as often, none of 26.
-    ///
-    /// Not when the cap is below the video's rate (60fps on battery), where asking more often
-    /// would show more than the cap. Not at 30fps and below either: nothing was lost there, so
-    /// it would only add wakeups.
-    private static func askRate(showing target: Double, of source: Double) -> Double {
-        target > 30.5 && source <= target + 0.5 ? target * 2 : target
     }
 
     private var holdsStill: Bool { stillOnBattery && Self.isOnBattery() }
@@ -330,37 +318,6 @@ final class LockScreenSurface {
         CATransaction.setDisableActions(true)
         root.contents = surface
         CATransaction.commit()
-    }
-
-    /// Strips any audio track before handing the item to `AVPlayer`, same pattern (and same
-    /// synchronous, deprecated-but-fine `tracks(withMediaType:)` API) as
-    /// `VideoWallpaperViewModel.videoOnlyItem(asset:)` — `player.isMuted = true` above silences
-    /// output, not decode, so a wallpaper with an audio track would otherwise still spin up a
-    /// CoreAudio/AudioToolbox decode pipeline here for sound nobody can hear behind the lock
-    /// screen. Falls back to the plain URL item on any failure, never fails the whole surface over
-    /// a missing optimization.
-    private static func videoOnlyItem(url: URL) -> AVPlayerItem {
-        let asset = AVURLAsset(url: url)
-        guard let videoTrack = asset.tracks(withMediaType: .video).first,
-            !asset.tracks(withMediaType: .audio).isEmpty
-        else {
-            return AVPlayerItem(url: url)
-        }
-        let composition = AVMutableComposition()
-        guard
-            let compositionTrack = composition.addMutableTrack(
-                withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else {
-            return AVPlayerItem(url: url)
-        }
-        do {
-            try compositionTrack.insertTimeRange(
-                CMTimeRange(start: .zero, duration: asset.duration), of: videoTrack, at: .zero)
-        } catch {
-            return AVPlayerItem(url: url)
-        }
-        compositionTrack.preferredTransform = videoTrack.preferredTransform
-        return AVPlayerItem(asset: composition)
     }
 
     /// Point-in-time lock-state check, used only at `applyVideo`'s own startup decision — ongoing
