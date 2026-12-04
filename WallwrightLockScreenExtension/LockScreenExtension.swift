@@ -61,8 +61,7 @@ private final class LockScreenXPCHandler: NSObject, WallpaperExtensionXPCProtoco
         withContentTypes types: Any?, reply: @escaping (Any?, Error?) -> Void
     ) {
         // Still doesn't offer a real System Settings PICKER (Phase 2, still deferred — M0/M1
-        // force-select this extension directly via Store/Index.plist, same as AerialsInjector
-        // already does). But this call turned out to matter for more than that: confirmed live
+        // force-select this extension directly via Store/Index.plist). But this call turned out to matter for more than that: confirmed live
         // (2026-10-29) it's also what WallpaperAgent checks before letting "Use Screen Saver:
         // Automatic" use this choice as the screen saver too — see
         // `LockScreenSettingsProvider`'s own header for the full story.

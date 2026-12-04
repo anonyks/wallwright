@@ -190,7 +190,7 @@ this project:
 - Original architecture, scene rendering, localization, icons, and other pieces this project was
   forked from: see [Unayung/wallpaper-engine-mac](https://github.com/Unayung/wallpaper-engine-mac)
   for the original authors and contributors
-- **[Raunak Gupta](https://github.com/Raunik2)**: lock-screen sync, Aerial registration, and the command-pipe listener are adapted from [LivePaper](https://github.com/Raunik2/LivePaper) (MIT)
+- **[Raunak Gupta](https://github.com/Raunik2)**: lock-screen sync and registration, and the command-pipe listener are adapted from [LivePaper](https://github.com/Raunik2/LivePaper) (MIT)
 - **[kageroumado](https://github.com/kageroumado)**: the low-power-conditions auto-pause policy is modeled on [Phosphene](https://github.com/kageroumado/phosphene)'s PowerMonitor (MIT)
 
 Steam and Wallpaper Engine are registered trademarks of Valve Corporation. YouTube is a trademark

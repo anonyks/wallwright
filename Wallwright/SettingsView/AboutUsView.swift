@@ -85,7 +85,7 @@ struct AboutUsView: View {
                         Text("Original architecture, scene rendering, and localization this project was forked from")
                             .foregroundStyle(.secondary)
                     }
-                    creditRow("Raunak Gupta", handle: "Raunik2", role: "Lock-screen/Aerial registration, clock overlay, battery plumbing (from LivePaper, MIT)")
+                    creditRow("Raunak Gupta", handle: "Raunik2", role: "Lock-screen sync and registration, clock overlay, battery plumbing (from LivePaper, MIT)")
                 }
                 .font(.caption)
             }

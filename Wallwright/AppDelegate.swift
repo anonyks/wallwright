@@ -230,11 +230,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             reason: "Continuous video wallpaper playback"
         )
 
-        // Skip for video wallpapers, same as didCurrentWallpaperChange does — calling
-        // setDesktopImageURL for a video creates a second, competing wallpaper choice that fights
-        // AerialsInjector's own registration (root-caused earlier: the aerials extension launches
-        // but decodes zero frames when this happens). This unconditional startup call was
-        // reintroducing that exact bug on every launch.
+        // Takes away what versions that also used macOS's aerials left behind. A publish may
+        // already have run (the settings subscription fires first), which is fine: this only ever
+        // touches those aerials.
+        DesktopUpdates.refresh {
+            if LegacyAerialCleanup.run() { LockScreenExtensionBridge.shared.restartWallpaperAgent() }
+        }
+        // Skip for video wallpapers, same as didCurrentWallpaperChange does: a still desktop
+        // picture would compete with the extension, which draws both desktop and lock screen.
         if wallpaperViewModel.currentWallpaper.project.type != "video" {
             let wallpaper = wallpaperViewModel.wallpaper(for: WallpaperViewModel.mainScreenId())
             // `setPlacehoderWallpaper` is a plain synchronous call (see its own doc comment) —
@@ -244,30 +247,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 AppDelegate.shared.setPlacehoderWallpaper(with: wallpaper)
             }
         } else {
-            // Explicit, deterministic re-injection at launch for the video case — mirrors
-            // `didCurrentWallpaperChange`'s own video branch. Confirmed live (2026-07-31) that
-            // relying solely on that reactive path firing at launch (via
-            // `GlobalSettingsService.didFinishLaunchingNotification`'s `$wallpapers` subscription,
-            // which only re-syncs if its "fires immediately on subscribe" emission happens to land
-            // after `wallpapers` is actually populated) isn't reliable enough on its own: after
-            // quitting or an OS restart, a stale aerial registration from the *previous* session
-            // was found left dangling in the Store, producing inconsistent stale/frozen/blank
-            // wallpaper state per screen until something unrelated forced a resync. This call can
-            // race the reactive path also firing at launch for the same wallpaper — that used to
-            // mean two full `killall WallpaperAgent` restarts for one real "app started" event
-            // (confirmed live 2026-08-31, `AerialsInjector.inject()` always restarts, it's not
-            // actually cheap to call twice); `AerialsInjector.inject()` now debounces a same-URL
-            // re-injection on its own, so this call staying here is safe regardless of whether the
-            // reactive path also fires.
+            // Explicit publish at launch for the video case, mirroring `didCurrentWallpaperChange`'s
+            // own video branch. Confirmed live (2026-07-31) that the reactive path alone isn't
+            // reliable at launch. If both fire, the bridge skips the second as unchanged.
             // Main screen, not the selected one, like the reactive path. Whichever of the two
             // asks last replaces the other, so they have to mean the same wallpaper.
             let wallpaper = wallpaperViewModel.wallpaper(for: WallpaperViewModel.mainScreenId())
             PaletteExporter.export(for: wallpaper)
             DesktopUpdates.applySwitch {
-                // Same ordering as `didCurrentWallpaperChange`'s video branch: `inject()` first,
-                // so that publishing our extension is the last selection made.
-                let videoURL = wallpaper.wallpaperDirectory.appending(path: wallpaper.project.file)
-                AerialsInjector.shared.inject(videoURL: videoURL, name: wallpaper.project.title)
                 LockScreenExtensionBridge.shared.publish(wallpaper: wallpaper)
                 AppDelegate.shared.setPlacehoderWallpaper(with: wallpaper)
                 WallpaperChangeHook.run(for: wallpaper)
@@ -275,7 +262,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         registerBundledClockFonts()
         LockScreenSync.shared.start()
-        AerialsInjector.shared.resumeHealthMonitoringIfNeeded()
         CommandListener.shared.start()
         WallpaperLibraryWatcher.shared.start()
 
@@ -339,18 +325,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // items, and anything else written to standard defaults elsewhere.
         UserDefaults.standard.synchronize()
 
-        // Tear down the aerial registration BEFORE restoring the original desktop image below —
-        // confirmed live (2026-07-31) that leaving it in place on quit left the Store/Index.plist
-        // lock/idle slots pointing at a video with no Wallwright process left running to maintain
-        // it (health-monitoring, WallpaperAgent prewarming), producing stale/frozen/blank wallpaper
-        // state that varied per screen and got worse across a subsequent lock/unlock, until the
-        // next full relaunch happened to resync things. Mirrors the exact cleanup
-        // `didCurrentWallpaperChange`'s non-video branch already does when switching away from a
-        // video wallpaper while the app keeps running — quitting deserves the same clean teardown.
-        // Deliberately synchronous here (not dispatched to a background queue like most of
-        // `AerialsInjector`'s other call sites): this needs to fully finish before the process
-        // actually exits, which an async dispatch can't guarantee.
-        AerialsInjector.shared.remove()
+        // Take our wallpaper selection down BEFORE restoring the original desktop picture below:
+        // confirmed live (2026-07-31) that a selection left in place with no Wallwright process
+        // running produced stale, frozen or blank wallpaper state until the next full relaunch.
+        // Deliberately synchronous: this has to finish before the process exits.
         LockScreenExtensionBridge.shared.remove()
 
         if let wallpaper = UserDefaults.standard.url(forKey: "OSWallpaper") {
@@ -746,7 +724,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let picture = Self.desktopPictureToRemember(
                 current,
                 ownWallpaperSelected: LockScreenExtensionBridge.shared.isCurrentlySelected()
-                    || AerialsInjector.shared.isCurrentlySelected(),
+                    || LegacyAerialCleanup.isSelected(),
                 ownDirectories: [FileManager.default.wallpapersDirectory, Bundle.main.bundleURL])
         else { return }
         UserDefaults.standard.set(picture, forKey: "OSWallpaper")
@@ -813,7 +791,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // deliberately NOT dispatched to a background queue *here*, though: every call site
             // is responsible for its own dispatch (see `didCurrentWallpaperChange`), so this stays
             // a plain synchronous call and callers control exactly when it runs relative to
-            // anything else that might also touch WallpaperAgent (e.g. AerialsInjector.remove()'s
+            // anything else that might also touch WallpaperAgent (e.g. the lock screen bridge's
             // restart) — self-dispatching here previously raced against that from a different call
             // site, since two independent `.async` calls to the same concurrent queue have no
             // ordering guarantee relative to each other.
@@ -832,8 +810,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // it was only just connected) keeps this in sync with the per-display config instead of
             // flattening it to whichever screen happened to change most recently. A screen whose own
             // assignment is a video is deliberately left untouched here rather than forced to a
-            // static image — that type is `AerialsInjector`'s territory (see this function's
-            // "video" branch above), and this app never registers more than one aerial at a time.
+            // static image: that type is the lock screen extension's territory (see this
+            // function's "video" branch above).
             for screen in NSScreen.screens {
                 let screenId = WallpaperViewModel.screenId(for: screen)
                 let screenWallpaper = AppDelegate.shared.wallpaperViewModel.wallpapers[screenId] ?? wallpaper

@@ -126,8 +126,8 @@ enum SceneArtExtractor {
         return Extracted(jpegData: jpegData, width: outW, height: outH)
     }
 
-    /// Same AVAssetImageGenerator convention already used across the app (VideoImporter.swift,
-    /// AerialsInjector.swift): appliesPreferredTrackTransform, grab at time zero.
+    /// Same AVAssetImageGenerator convention as the lock screen poster
+    /// (LockScreenExtensionBridge.swift): appliesPreferredTrackTransform, grab at time zero.
     /// Does not restrict `maximumSize`, preserving native full resolution (e.g. 4K) for the
     /// wallpaper image file; `SceneFallback` generates the smaller `preview.jpg` thumbnail via
     /// `ThumbnailDownsampler` separately.

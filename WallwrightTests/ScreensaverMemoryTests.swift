@@ -17,23 +17,23 @@ final class ScreensaverMemoryTests: XCTestCase {
     private let theirs: [String: Any] = ["moduleName": "Flurry", "path": "/x/Flurry.saver", "type": 0]
 
     func testTheUsersModuleIsRememberedWithItsNumber() {
-        let saved = AerialsInjector.screensaverToRemember(theirs)
+        let saved = ScreensaverMemory.moduleToRemember(theirs)
 
         XCTAssertEqual(saved["path"] as? String, "/x/Flurry.saver")
         XCTAssertEqual(saved["type"] as? Int, 0)
-        XCTAssertEqual(AerialsInjector.screensaverToRestore(saved)?["type"] as? Int, 0)
+        XCTAssertEqual(ScreensaverMemory.moduleToRestore(saved)?["type"] as? Int, 0)
     }
 
     func testOurOwnModuleIsNeverRemembered() {
-        XCTAssertTrue(AerialsInjector.screensaverToRemember(ours).isEmpty)
+        XCTAssertTrue(ScreensaverMemory.moduleToRemember(ours).isEmpty)
     }
 
     func testAnAlreadySavedModuleOfOursIsRemovedNotRestored() {
-        XCTAssertNil(AerialsInjector.screensaverToRestore(ours))
+        XCTAssertNil(ScreensaverMemory.moduleToRestore(ours))
     }
 
     func testNothingSetBeforeMeansTheSettingIsRemoved() {
-        XCTAssertTrue(AerialsInjector.screensaverToRemember(nil).isEmpty)
-        XCTAssertNil(AerialsInjector.screensaverToRestore([:]))
+        XCTAssertTrue(ScreensaverMemory.moduleToRemember(nil).isEmpty)
+        XCTAssertNil(ScreensaverMemory.moduleToRestore([:]))
     }
 }

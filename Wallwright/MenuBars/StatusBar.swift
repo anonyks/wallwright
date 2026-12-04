@@ -100,18 +100,9 @@ extension AppDelegate {
         playlistViewModel.isPinned.toggle()
     }
 
-    /// Manual escape hatch for `AerialsInjector`'s documented flakiness (a second consecutive
-    /// lock-screen/screensaver activation can come up blank even though the on-disk registration
-    /// is unchanged — see that file's own doc comments). Re-injects the current video and restarts
-    /// `WallpaperAgent`, the same recovery the 5-minute automatic health check already does, just
-    /// available on demand instead of waiting.
+    /// Manual escape hatch for the lock screen: publishes the current video again if anything has
+    /// taken Wallwright's wallpaper selection away.
     @objc func refreshVideoWallpaper() {
-        // No longer also calls `AerialsInjector.shared.prewarmForNextActivation()` (confirmed live
-        // 2026-10-29: the two fighting over the same Store/Index.plist slots, each restarting
-        // WallpaperAgent, was the actual cause of the lock screen looking "stuck"/static — not a
-        // delivery failure, just never-ending churn). `republishCurrent()` now self-debounces
-        // (skips the restart entirely when already correctly selected), so this is cheap to call
-        // directly with no delay.
         DesktopUpdates.refresh {
             LockScreenExtensionBridge.shared.republishCurrent()
         }

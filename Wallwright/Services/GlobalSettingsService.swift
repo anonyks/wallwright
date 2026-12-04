@@ -1215,40 +1215,23 @@ class GlobalSettingsViewModel: ObservableObject {
         PaletteExporter.export(for: newValue)
 
         if newValue.project.type == "video" {
-            // `inject()` first, so that publishing our extension is the last selection made. The
-            // extension is both the desktop and the lock screen wallpaper, so no desktop picture
-            // is set after it (see `setPlacehoderWallpaper`'s video case, which only forgets the
-            // last image).
+            // The extension is both the desktop and the lock screen wallpaper, so no desktop
+            // picture is set after publishing it (see `setPlacehoderWallpaper`'s video case, which
+            // only forgets the last image).
             DesktopUpdates.applySwitch {
-                let videoURL = newValue.wallpaperDirectory.appending(path: newValue.project.file)
-                AerialsInjector.shared.inject(videoURL: videoURL, name: newValue.project.title)
                 LockScreenExtensionBridge.shared.publish(wallpaper: newValue)
                 AppDelegate.shared.setPlacehoderWallpaper(with: newValue)
                 WallpaperChangeHook.run(for: newValue)
             }
         } else {
-            // Reverted: registering a synthetic looping video (built from the wallpaper's own
-            // preview image) as the aerial for non-video wallpapers, so lock/idle would show
-            // *something* of the current wallpaper instead of Apple's default. Verified correct
-            // at every level this app can inspect — real screen resolution, proper aspect-fill
-            // crop, honest frame rate matching the manifest's declared format — but still looked
-            // wrong on the actual lock screen, which means the discrepancy is inside macOS's own
-            // undocumented aerial rendering pipeline, with no further visibility available from
-            // here. Not worth continued guessing at that; back to the simple, known-correct
-            // behavior of just not claiming a lock/idle representation for these wallpapers.
+            // No lock screen representation of its own: macOS shows the desktop picture there.
             // Both dispatched together, in this exact order, on one background queue — not as two
-            // independent `.async` calls. `AerialsInjector.remove()` restarts WallpaperAgent
-            // (`killall WallpaperAgent`) whenever an aerial was actually registered (e.g. from a
-            // video wallpaper earlier in the session — the registration persists across switches
-            // until explicitly removed), and that restart resets the visible desktop picture to
-            // whatever WallpaperAgent's own state is on respawn. Two independent `.async` calls to
-            // `DispatchQueue.global` (a *concurrent* queue) raced against each other — confirmed
-            // live: the restart could land after `setPlacehoderWallpaper`'s `setDesktopImageURL`
-            // call, silently reverting the desktop to macOS's default. Running both inside one
-            // closure guarantees the aerial cleanup (and its restart, if any) fully settles before
-            // we write the desktop image, so that write is always the last thing that happens.
+            // independent `.async` calls. `remove()` restarts WallpaperAgent when our extension was
+            // selected, and that restart resets the visible desktop picture to whatever
+            // WallpaperAgent's own state is on respawn. On a concurrent queue the restart could
+            // land after `setDesktopImageURL`, silently reverting the desktop to macOS's default
+            // (confirmed live). In one closure, writing the desktop picture always comes last.
             DesktopUpdates.applySwitch {
-                AerialsInjector.shared.remove()
                 LockScreenExtensionBridge.shared.remove()
                 AppDelegate.shared.setPlacehoderWallpaper(with: newValue)
                 WallpaperChangeHook.run(for: newValue)

@@ -2,17 +2,16 @@
 //  LockScreenSync.swift
 //  Wallwright
 //
-//  AerialsInjector registers the video with the system correctly, but that alone isn't enough —
-//  by default the display sleeps ~30s after the screen locks, and the aerial ramps down to a
-//  static frame on wake. This keeps the display awake for a while after the screen locks (on AC
-//  power only, to avoid draining battery), so the injected aerial actually keeps playing, rather
-//  than ramping down almost immediately.
+//  Selecting the lock screen wallpaper isn't enough on its own: by default the display sleeps
+//  ~30s after the screen locks, and the video ramps down to a static frame on wake. This keeps
+//  the display awake for a while after the screen locks (on AC power only, to avoid draining
+//  battery), so the video actually keeps playing, rather than ramping down almost immediately.
 //
 //  Bounded to `assertionTimeout` below, not held for as long as the screen stays locked — confirmed
 //  live (2026-08-25) via `pmset -g log` that an earlier, unbounded version held the assertion for
 //  2h32m straight because nothing releases it until an actual unlock, which never happens if the
 //  user just locks and walks away. The Mac never reached real sleep the whole time: "sleep prevented
-//  by powerd" traced directly back to this assertion. The aerial ramping down to a static frame
+//  by powerd" traced directly back to this assertion. The video ramping down to a static frame
 //  after a while (the same fallback behavior this file exists to delay) is a fully acceptable
 //  tradeoff against a locked Mac that can never sleep on its own.
 //
@@ -40,16 +39,15 @@ final class LockScreenSync {
     /// desktop `AVPlayer` kept actively decoding full-rate video behind the opaque lock screen for
     /// as long as this file's own `assertionTimeout` (2 minutes, AC power) kept the display from
     /// reaching real sleep, since the only existing pause trigger was `screensDidSleepNotification`
-    /// itself, which this file's whole purpose is to delay. Confirmed live (2026-10-11): on top of
-    /// that waste, when `AerialsInjector` has a video registered, the system's own lock-screen
-    /// aerial is *also* actively decoding the same content at the same time — two concurrent
-    /// hardware decode sessions for something nobody can see.
+    /// itself, which this file's whole purpose is to delay. Confirmed live (2026-10-11): the lock
+    /// screen is decoding the same video at that moment, so that was a second hardware decode
+    /// session for something nobody can see.
     static let screenDidLockNotification = Notification.Name("Wallwright.LockScreenSync.screenDidLock")
 
     private var assertionID: IOPMAssertionID = 0
     private var started = false
 
-    /// Kept minimal on purpose — just enough to smooth over a quick step-away without the aerial
+    /// Kept minimal on purpose: just enough to smooth over a quick step-away without the video
     /// ramping down to a static frame at the default ~30s, but not so long that it meaningfully
     /// delays real sleep for anyone who locks and actually leaves.
     private static let assertionTimeout: TimeInterval = 2 * 60
@@ -57,18 +55,14 @@ final class LockScreenSync {
 
     /// Re-asserts `LockScreenExtensionBridge`'s selection periodically for as long as the screen
     /// stays locked, as a cheap safety net against drift from anything else that might touch
-    /// `Store/Index.plist` mid-session (e.g. `AerialsInjector`'s own health-check timer, unaffected
-    /// by screen lock state). `republishCurrent()` already self-debounces (a no-op restart when
+    /// `Store/Index.plist` mid-session. `republishCurrent()` already self-debounces (a no-op when
     /// already correctly selected), so this costs one small plist read per tick, not a restart.
     ///
     /// Originally 2 minutes, set while the real cause of the 2026-10-29 screensaver-reverting bug
     /// (`LockScreenExtensionBridge`'s `Configuration` bytes not matching what `WallpaperAgent`
     /// checked screen-saver support against — see that file's own doc comment) was still unknown,
-    /// to bound how long any drift could persist. With that root cause fixed and confirmed live,
-    /// this is now purely a cosmetic-drift safety net, the same category `AerialsInjector`'s own
-    /// health check already treats as fine at 5 minutes ("a few extra minutes before self-healing
-    /// is imperceptible") — matching that cadence instead of polling disk twice as often for no
-    /// benefit.
+    /// to bound how long any drift could persist. With that fixed and confirmed live, this is
+    /// purely a safety net, and a few extra minutes before self-healing is imperceptible.
     private static let selfHealInterval: TimeInterval = 5 * 60
     private var selfHealTimer: Timer?
 
@@ -123,11 +117,6 @@ final class LockScreenSync {
 
     @objc private func screensaverDidDeactivate() {
         WWLog.playback.notice("GROUND TRUTH: com.apple.screensaver.didStop received")
-        // No longer also calls `AerialsInjector.shared.prewarmForNextActivation()` — confirmed
-        // live (2026-10-29) that the two mechanisms racing to restart WallpaperAgent over the same
-        // Store/Index.plist slots was the actual cause of the lock screen looking stuck/static, not
-        // a delivery failure. `republishCurrent()` self-debounces (skips the restart when already
-        // correctly selected), so no delay is needed now that nothing competes with it here.
         DesktopUpdates.refresh {
             LockScreenExtensionBridge.shared.republishCurrent()
         }
@@ -189,12 +178,7 @@ final class LockScreenSync {
         // moment of the next lock/screensaver — a WallpaperAgent restart takes real time, and doing
         // it exactly when the screen is trying to show the wallpaper produces a visible black gap
         // before the video appears. Doing it now instead means it's already settled by the time
-        // anything needs to actually display it. No longer also calls
-        // `AerialsInjector.shared.prewarmForNextActivation()` — confirmed live (2026-10-29) that
-        // the two mechanisms racing to restart WallpaperAgent over the same Store/Index.plist slots
-        // was the actual cause of the lock screen looking stuck/static, not a delivery failure.
-        // `republishCurrent()` self-debounces (skips the restart when already correctly selected),
-        // so no delay is needed now that nothing competes with it here.
+        // anything needs to actually display it.
         DesktopUpdates.refresh {
             LockScreenExtensionBridge.shared.republishCurrent()
         }

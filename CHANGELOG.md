@@ -55,8 +55,14 @@ All notable changes to Wallwright are documented here. Format follows
   decoder used about 236 MB instead of about 600 MB.
 - The library interface is kept in memory only while its window is in use. In testing this
   lowered the app's memory footprint at launch from about 160 MB to about 76 MB.
+- A video is no longer also registered as one of macOS's own aerial wallpapers; the lock screen
+  extension does that job alone. Switching restarts the macOS wallpaper process once instead of
+  twice, nothing is copied into Apple's aerial folders, and the first launch removes what the old
+  method left there.
 
 ### Fixed
+- After a video was cropped, the lock screen kept the uncropped picture as the still shown before
+  the video starts.
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - Quitting Wallwright, or switching to an image, no longer leaves Wallwright as your screen
   saver. It could remember itself as your previous screen saver, or fail to remember yours.

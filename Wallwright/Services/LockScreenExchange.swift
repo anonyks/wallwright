@@ -8,8 +8,7 @@
 //  this session for the private com.apple.wallpaper extension protocol it exists to support),
 //  trimmed to Wallwright's single-wallpaper case — no multi-scene list, no per-display scenes,
 //  since M0/M1 force-select one wallpaper everywhere rather than offering a System Settings
-//  picker (see AerialsInjector.swift's own Store/Index.plist-writing pattern, which this mirrors
-//  for the extension's own Provider ID instead of com.apple.wallpaper.choice.aerials).
+//  picker.
 //
 
 import Foundation

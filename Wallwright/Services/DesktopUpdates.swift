@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// The one queue for everything that changes the desktop picture, aerial or lock screen. These
+/// The one queue for everything that changes the desktop picture or lock screen. These
 /// are slow (copying video, restarting WallpaperAgent), and on a concurrent queue an earlier
 /// wallpaper's updates could finish after a later one's, leaving the lock screen (and the user's
 /// `on_change.sh`) on a wallpaper already switched away from.

@@ -7,7 +7,7 @@
 
 import Cocoa
 
-// Only one Wallwright may ever run. Two copies fight over the same wallpaper windows, aerial
+// Only one Wallwright may ever run. Two copies fight over the same wallpaper windows, lock screen
 // registration and menu bar item. Nothing enforced this, so any second launch (a stale login item
 // pointing at a different build path, a manual open) simply ran alongside the first. Runs before
 // `AppDelegate.shared` is touched so a duplicate exits before creating any state. The older

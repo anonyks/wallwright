@@ -14,9 +14,10 @@
 		EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */; };
 		EE00000000000000000000B3 /* DownloadStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B4 /* DownloadStopTests.swift */; };
 		EE00000000000000000000B5 /* SteamStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B6 /* SteamStopTests.swift */; };
-		EE00000000000000000000B7 /* AerialsCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B8 /* AerialsCleanupTests.swift */; };
+		EE00000000000000000000B7 /* LegacyAerialCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */; };
 		EE00000000000000000000B9 /* SavedDesktopPictureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000BA /* SavedDesktopPictureTests.swift */; };
 		EE00000000000000000000BB /* ScreensaverMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000BC /* ScreensaverMemoryTests.swift */; };
+		EE00000000000000000000BD /* LockScreenPublishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000BE /* LockScreenPublishTests.swift */; };
 		EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A4 /* SourceParsingTests.swift */; };
 		EE000000000000000000009F /* DownloadProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000A0 /* DownloadProgressTests.swift */; };
 		EE000000000000000000009D /* VideoFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE000000000000000000009E /* VideoFitTests.swift */; };
@@ -83,7 +84,8 @@
 		CC0000000000000000000015 /* WallpaperImpactEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0000000000000000000016 /* WallpaperImpactEstimator.swift */; };
 		CC0000000000000000000017 /* SystemUsageMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0000000000000000000018 /* SystemUsageMonitor.swift */; };
 		E536FDFF8651C7C8409B3B07 /* InboxClassifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 355EB12A8833536FCF05AAAD /* InboxClassifierTests.swift */; };
-		EE0000000000000000000001 /* AerialsInjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000002 /* AerialsInjector.swift */; };
+		EE00000000000000000000BF /* ScreensaverMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000C0 /* ScreensaverMemory.swift */; };
+		EE00000000000000000000C1 /* LegacyAerialCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000C2 /* LegacyAerialCleanup.swift */; };
 		EE0000000000000000000003 /* LockScreenSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000004 /* LockScreenSync.swift */; };
 		EE0000000000000000000005 /* CommandListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000006 /* CommandListener.swift */; };
 		EE0000000000000000000093 /* WallpaperLibraryWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000094 /* WallpaperLibraryWatcher.swift */; };
@@ -268,9 +270,10 @@
 		EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImagePreviewRepairTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B4 /* DownloadStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadStopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B6 /* SteamStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SteamStopTests.swift; sourceTree = "<group>"; };
-		EE00000000000000000000B8 /* AerialsCleanupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AerialsCleanupTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LegacyAerialCleanupTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000BA /* SavedDesktopPictureTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedDesktopPictureTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000BC /* ScreensaverMemoryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreensaverMemoryTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000BE /* LockScreenPublishTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LockScreenPublishTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A4 /* SourceParsingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceParsingTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000A0 /* DownloadProgressTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadProgressTests.swift; sourceTree = "<group>"; };
 		EE000000000000000000009E /* VideoFitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoFitTests.swift; sourceTree = "<group>"; };
@@ -296,7 +299,8 @@
 		0472924820B04B12BC0AC730 /* SceneTextureTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SceneTextureTests.swift; sourceTree = "<group>"; };
 		EB8129CDE80344A780DCAA61 /* ExistingLibraryIndexTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExistingLibraryIndexTests.swift; sourceTree = "<group>"; };
 		58E62FCAF3FE4D749DC142E7 /* VideoTranscoderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoTranscoderTests.swift; sourceTree = "<group>"; };
-		EE0000000000000000000002 /* AerialsInjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AerialsInjector.swift; sourceTree = "<group>"; };
+		EE00000000000000000000C0 /* ScreensaverMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreensaverMemory.swift; sourceTree = "<group>"; };
+		EE00000000000000000000C2 /* LegacyAerialCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyAerialCleanup.swift; sourceTree = "<group>"; };
 		AE0000000000000000000001 /* WallwrightLockScreenExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = WallwrightLockScreenExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AE0000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AE0000000000000000000003 /* LockScreenExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LockScreenExtension.entitlements; sourceTree = "<group>"; };
@@ -539,7 +543,8 @@
 				EE0000000000000000000070 /* AlphaCodersViewModel.swift */,
 				CC0000000000000000000016 /* WallpaperImpactEstimator.swift */,
 				CC0000000000000000000018 /* SystemUsageMonitor.swift */,
-				EE0000000000000000000002 /* AerialsInjector.swift */,
+				EE00000000000000000000C0 /* ScreensaverMemory.swift */,
+				EE00000000000000000000C2 /* LegacyAerialCleanup.swift */,
 				EE0000000000000000000004 /* LockScreenSync.swift */,
 				AE0000000000000000000007 /* LockScreenExchange.swift */,
 				AE000000000000000000001A /* LockScreenExtensionBridge.swift */,
@@ -740,9 +745,10 @@
 				EE00000000000000000000B2 /* ImagePreviewRepairTests.swift */,
 				EE00000000000000000000B4 /* DownloadStopTests.swift */,
 				EE00000000000000000000B6 /* SteamStopTests.swift */,
-				EE00000000000000000000B8 /* AerialsCleanupTests.swift */,
+				EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */,
 				EE00000000000000000000BA /* SavedDesktopPictureTests.swift */,
 				EE00000000000000000000BC /* ScreensaverMemoryTests.swift */,
+				EE00000000000000000000BE /* LockScreenPublishTests.swift */,
 				EE00000000000000000000A4 /* SourceParsingTests.swift */,
 				EE00000000000000000000A0 /* DownloadProgressTests.swift */,
 				EE000000000000000000009E /* VideoFitTests.swift */,
@@ -974,7 +980,8 @@
 				EE0000000000000000000087 /* InboxView.swift in Sources */,
 				CC0000000000000000000015 /* WallpaperImpactEstimator.swift in Sources */,
 				CC0000000000000000000017 /* SystemUsageMonitor.swift in Sources */,
-				EE0000000000000000000001 /* AerialsInjector.swift in Sources */,
+				EE00000000000000000000BF /* ScreensaverMemory.swift in Sources */,
+				EE00000000000000000000C1 /* LegacyAerialCleanup.swift in Sources */,
 				EE0000000000000000000003 /* LockScreenSync.swift in Sources */,
 				EE0000000000000000000005 /* CommandListener.swift in Sources */,
 				EE0000000000000000000093 /* WallpaperLibraryWatcher.swift in Sources */,
@@ -1054,9 +1061,10 @@
 				EE00000000000000000000B1 /* ImagePreviewRepairTests.swift in Sources */,
 				EE00000000000000000000B3 /* DownloadStopTests.swift in Sources */,
 				EE00000000000000000000B5 /* SteamStopTests.swift in Sources */,
-				EE00000000000000000000B7 /* AerialsCleanupTests.swift in Sources */,
+				EE00000000000000000000B7 /* LegacyAerialCleanupTests.swift in Sources */,
 				EE00000000000000000000B9 /* SavedDesktopPictureTests.swift in Sources */,
 				EE00000000000000000000BB /* ScreensaverMemoryTests.swift in Sources */,
+				EE00000000000000000000BD /* LockScreenPublishTests.swift in Sources */,
 				EE00000000000000000000A3 /* SourceParsingTests.swift in Sources */,
 				EE000000000000000000009F /* DownloadProgressTests.swift in Sources */,
 				EE000000000000000000009D /* VideoFitTests.swift in Sources */,

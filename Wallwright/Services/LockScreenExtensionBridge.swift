@@ -2,22 +2,15 @@
 //  LockScreenExtensionBridge.swift
 //  Wallwright
 //
-//  The main-app side of the new ExtensionKit lock-screen path — selects
-//  WallwrightLockScreenExtension the same way AerialsInjector.swift already selects
-//  com.apple.wallpaper.choice.aerials: write Store/Index.plist, then restart WallpaperAgent so it
-//  picks up the new selection. The actual content handoff goes through LockScreenExchangeConfig
-//  (shared with the extension target) instead of the aerials manifest/binary-plist mechanism.
+//  The main app's side of the ExtensionKit wallpaper: hands the current video to
+//  WallwrightLockScreenExtension through LockScreenExchangeConfig (shared with the extension
+//  target), selects the extension as the system's desktop and lock screen wallpaper and screen
+//  saver, then restarts WallpaperAgent so it picks the selection up.
 //
 //  Proven live end to end (2026-10-28): a manual out-of-band invocation produced a clean
 //  acquire/snapshot/update/export round trip against the real WallpaperAgent (no errors, nothing
 //  crashed), and the duck-video test wallpaper used for that test played live, muted, on the real
-//  lock screen. Wired into the real call sites below as of the same date — `AerialsInjector` is
-//  left fully intact and still called first at each site (same video-copy/screensaver-module/
-//  health-monitoring side effects as before); this call is added right after it, so its own
-//  `Store/Index.plist` write (and restart) happens last and wins. Real runtime-failure fallback
-//  (detecting a private-ABI mismatch on a future OS update and reverting to `AerialsInjector`
-//  alone) isn't built yet — that needs `LockScreenExtensionDiagnostics`, not yet written — so for
-//  now this mechanism is simply trusted once the extension is discovered at all.
+//  lock screen. It is a private interface and can break on any macOS update.
 //
 
 import AVFoundation
@@ -36,34 +29,42 @@ final class LockScreenExtensionBridge {
     private let imageFileName = "lock-screen.jpg"
     private let videoFileName = "lock-screen.mov"
 
-    /// The wallpaper last successfully handed to `publish(wallpaper:)` — lets `republishCurrent()`
-    /// re-assert our selection without the caller needing to carry a `WEWallpaper` around. Exists
-    /// because `AerialsInjector.prewarmForNextActivation()`/its internal 5-minute health-check
-    /// timer both call `AerialsInjector.inject()` directly and restart WallpaperAgent on their own
-    /// schedule, with no corresponding call into this bridge — confirmed live (2026-10-28): the
-    /// first unlock after launch silently reverted `Store/Index.plist` back to the old aerials
-    /// provider, since nothing re-published ours afterward. Every real call site that already
-    /// calls `AerialsInjector.shared.prewarmForNextActivation()` now also calls
-    /// `republishCurrent()` right alongside it (`StatusBar.swift`, `LockScreenSync.swift`).
+    /// The wallpaper last handed to `publish(wallpaper:)`, so `republishCurrent()` can re-assert
+    /// our selection without the caller needing to carry a `WEWallpaper` around.
     private var lastWallpaper: WEWallpaper?
 
-    /// The asset URLs from the last publish that actually went through — lets `publish(imageURL:
-    /// videoURL:)` skip its own copy+Store-write+restart entirely when nothing would change.
-    /// Added after confirmed-live evidence (2026-10-28, via the extension's own file log) that the
-    /// underlying acquire/frame-delivery mechanism was succeeding instantly on every single call —
-    /// the visible "static" symptom wasn't a delivery failure at all, it was WallpaperAgent being
-    /// killed and relaunched every few seconds (once from `AerialsInjector`'s own prewarm restart,
-    /// again 2.5s later from this bridge's own unconditional restart on every `republishCurrent()`
-    /// call), which never let playback run long enough to look alive. Restarting only when the
-    /// content actually changed, or when something else has taken the selection away from us,
-    /// fixes that without weakening the actual reclaim behavior `republishCurrent()` exists for.
-    private var lastPublishedImageURL: URL?
-    private var lastPublishedVideoURL: URL?
+    /// What the last publish that went through handed over. `publish(imageURL:videoURL:)` skips its
+    /// copy, store write and restart when nothing would change. Added after confirmed-live evidence
+    /// (2026-10-28, via the extension's own file log) that the visible "static" symptom was
+    /// WallpaperAgent being killed and relaunched every few seconds, which never let playback run
+    /// long enough to look alive.
+    private var lastPublished: PublishedContent?
+
+    /// The files of one publish, with their sizes and dates: a crop rewrites a video under the
+    /// same name, and the lock screen has to get the new one.
+    struct PublishedContent: Equatable {
+        private struct File: Equatable {
+            let path: String
+            let size: Int?
+            let modified: Date?
+        }
+
+        private let files: [File]
+
+        init(_ urls: [URL]) {
+            files = urls.map { url in
+                // Not `resourceValues`, which a URL caches.
+                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                return File(
+                    path: url.path, size: attributes?[.size] as? Int,
+                    modified: attributes?[.modificationDate] as? Date)
+            }
+        }
+    }
 
     private init() {}
 
-    /// Call-site convenience matching `AerialsInjector.inject(videoURL:name:)`'s own shape — the
-    /// video's own first frame as the poster (see `firstFramePosterURL`), falling back to the
+    /// Publishes a video wallpaper: the video's own first frame as the poster (see `firstFramePosterURL`), falling back to the
     /// wallpaper's existing preview thumbnail if that decode fails for any reason.
     func publish(wallpaper: WEWallpaper) {
         lastWallpaper = wallpaper
@@ -87,14 +88,8 @@ final class LockScreenExtensionBridge {
     private func firstFramePosterURL(for videoURL: URL, in directory: URL) -> URL? {
         let posterURL = directory.appending(path: "lock-screen-poster.jpg")
         // Reuse a previously-generated poster rather than re-decoding frame zero on every single
-        // publish (every unlock/screensaver-stop that re-asserts the same unchanged wallpaper) —
-        // the file is keyed to this wallpaper's own directory, so a genuinely different video
-        // lands in a different directory and gets its own fresh poster.
-        if let attributes = try? FileManager.default.attributesOfItem(atPath: posterURL.path),
-            let size = attributes[.size] as? Int, size > 0
-        {
-            return posterURL
-        }
+        // publish (every unlock/screensaver-stop that re-asserts the same unchanged wallpaper).
+        if Self.isPoster(posterURL, currentFor: videoURL) { return posterURL }
 
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
         generator.appliesPreferredTrackTransform = true
@@ -130,12 +125,23 @@ final class LockScreenExtensionBridge {
         }
     }
 
+    /// Whether a saved poster can be used again: it has content, and the video hasn't been
+    /// rewritten since (a crop keeps the name).
+    static func isPoster(_ poster: URL, currentFor video: URL) -> Bool {
+        let fm = FileManager.default
+        guard let attributes = try? fm.attributesOfItem(atPath: poster.path),
+            let size = attributes[.size] as? Int, size > 0,
+            let posterDate = attributes[.modificationDate] as? Date,
+            let videoDate = (try? fm.attributesOfItem(atPath: video.path))?[.modificationDate] as? Date
+        else { return false }
+        return posterDate >= videoDate
+    }
+
     /// Re-publishes whatever `publish(wallpaper:)` last set, without needing the caller to carry a
-    /// `WEWallpaper` reference — see `lastWallpaper`'s own doc comment for why this exists. A no-op
-    /// if nothing has been published yet this session (current wallpaper isn't a video, or hasn't
-    /// been injected yet). Self-debounces via `publish(imageURL:videoURL:)`'s own already-selected
-    /// check, so callers no longer need to worry about racing `AerialsInjector` — see each real
-    /// call site's own comment for the history there.
+    /// `WEWallpaper` reference. A no-op if nothing has been published yet this session (the current
+    /// wallpaper isn't a video). Self-debounces via `publish(imageURL:videoURL:)`'s own
+    /// already-selected check, so this only restarts WallpaperAgent when something else has taken
+    /// the selection away or the files have changed.
     func republishCurrent() {
         guard let lastWallpaper else { return }
         publish(wallpaper: lastWallpaper)
@@ -145,15 +151,15 @@ final class LockScreenExtensionBridge {
     /// shared exchange directory, publishes a new `LockScreenExchangeConfig`, posts the Darwin
     /// "changed" notification (so an already-running extension re-reads it immediately rather
     /// than waiting for the next `acquire`), then selects this extension in `Store/Index.plist`
-    /// and restarts WallpaperAgent. Mirrors AerialsInjector.inject()'s own shape and its "always
-    /// restart, even if content is unchanged" reasoning (see that file's own doc comment).
+    /// and restarts WallpaperAgent.
     func publish(imageURL: URL, videoURL: URL? = nil) {
-        if imageURL == lastPublishedImageURL, videoURL == lastPublishedVideoURL, isCurrentlySelected() {
+        let content = PublishedContent([imageURL] + (videoURL.map { [$0] } ?? []))
+        if content == lastPublished, isCurrentlySelected() {
             WWLog.aerial.notice("LockScreenExtensionBridge: already selected with unchanged content, skipping restart")
             return
         }
-        lastPublishedImageURL = imageURL
-        lastPublishedVideoURL = videoURL
+        // Set again only once this one has gone through, so a failure is retried.
+        lastPublished = nil
 
         let exchangeDir = LockScreenExchangeConfig.exchangeDirectory
         let fm = FileManager.default
@@ -193,6 +199,7 @@ final class LockScreenExtensionBridge {
             return
         }
         configureScreensaverForWallwright()
+        lastPublished = content
         WWLog.aerial.notice("LockScreenExtensionBridge: published revision=\(config.revision), selecting extension")
         restartWallpaperAgent()
     }
@@ -217,33 +224,21 @@ final class LockScreenExtensionBridge {
         }
     }
 
-    /// `AerialsInjector.inject()` (still called first at the two real wallpaper-change call sites,
-    /// for its own file-copy/health-monitoring side effects) always points the classic
-    /// `com.apple.screensaver` module at Apple's own `WallpaperAerialsExtension` — which forces the
-    /// screensaver phase through that (broken, same `mediaanalysisd` bug documented throughout
-    /// `AerialsInjector.swift`) extension. Confirmed live (2026-10-29), via the extension's own
-    /// diagnostic log, that the idle/lock phase and the screensaver phase are two genuinely
-    /// separate request paths — `acquire` was never once called during an actual screensaver
-    /// activation, only during real lock events — so merely clearing the override and hoping
-    /// "Automatic" picks up our content on its own (an earlier, disproven attempt) doesn't work.
-    /// What DOES work, confirmed live: pointing the classic module directly at OUR OWN `.appex`,
-    /// the same way `AerialsInjector` points it at Apple's — the classic screen-saver loader has
-    /// special bridging for `com.apple.wallpaper`-protocol extensions specifically (confirmed:
-    /// `WallpaperAerialsExtension.appex`'s own Info.plist declares only that one extension point,
-    /// no separate classic-screensaver declaration, yet AerialsInjector's own trick has always
-    /// worked). Saving and restoring the user's own module stays with `AerialsInjector`, whose
-    /// restore runs right before `remove()` at every real call site. `rememberScreensaver` is asked
-    /// for here too, in case the injection failed before it got that far.
+    /// Points the classic `com.apple.screensaver` module at our own `.appex`. Confirmed live
+    /// (2026-10-29), via the extension's own diagnostic log, that the lock phase and the screen
+    /// saver phase are two separate request paths: `acquire` was never called during a screen saver
+    /// activation, only during real lock events, so leaving the setting alone and hoping
+    /// "Automatic" picks up our content doesn't work. Pointing the module at the `.appex` does: the
+    /// classic screen saver loader has special bridging for `com.apple.wallpaper` extensions.
+    /// `remove()` puts the user's own module back.
     private func configureScreensaverForWallwright() {
         let extensionPath = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Extensions/WallwrightLockScreenExtension.appex").path
-        let currentPath =
-            (CFPreferencesCopyValue(
-                "moduleDict" as CFString, "com.apple.screensaver" as CFString,
-                kCFPreferencesCurrentUser, kCFPreferencesCurrentHost
-            ) as? [String: Any])?["path"] as? String
+        let currentPath = ScreensaverMemory.currentModule()?["path"] as? String
+        // Before the check below: with our module already set and nothing saved, quitting would
+        // otherwise leave it set.
+        ScreensaverMemory.remember()
         guard currentPath != extensionPath else { return }
-        AerialsInjector.shared.rememberScreensaver()
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
         task.arguments = [
@@ -257,8 +252,7 @@ final class LockScreenExtensionBridge {
         task.waitUntilExit()
     }
 
-    /// Same slot-walking shape as `AerialsInjector.updateWallpaperStore(assetID:)`, writing this
-    /// extension's bundle ID as `Provider` instead of `com.apple.wallpaper.choice.aerials`.
+    /// Selects this extension, by its bundle ID as `Provider`, in every wallpaper slot.
     ///
     /// `Configuration` IS required, even though this extension doesn't read its selection out of
     /// it (it reads `configuration.json` from the shared exchange directory instead) — confirmed
@@ -330,8 +324,7 @@ final class LockScreenExtensionBridge {
         // never the `Displays` dict itself (confirmed live, 2026-10-28: overwriting it wholesale
         // produced `DecodingError.typeMismatch` on WallpaperAgent's next read, since `Displays` is
         // itself a dict of per-display entries, not a slot that can directly hold a `Linked`
-        // entry). Mirrors `AerialsInjector.updateWallpaperStore(assetID:)`'s own proven-safe shape
-        // exactly.
+        // entry).
         if var spaces = store["Spaces"] as? [String: Any] {
             for spaceKey in spaces.keys {
                 if var space = spaces[spaceKey] as? [String: Any] {
@@ -359,17 +352,16 @@ final class LockScreenExtensionBridge {
         }
     }
 
-    /// Clears this extension's selection from the Store slots `updateWallpaperStore()` writes, if
-    /// it's currently selected there, then restarts WallpaperAgent — same shape and reasoning as
-    /// `AerialsInjector.remove()`'s own cleanup (that file's own doc comment: leaving a stale
-    /// registration in place with no process left running to maintain it produces
-    /// stale/frozen/blank wallpaper state). A no-op (no restart) when this extension isn't
-    /// currently selected, so switching between two non-video wallpapers in a row doesn't restart
-    /// WallpaperAgent for nothing.
+    /// Puts the user's screen saver back, and clears this extension's selection from the Store
+    /// slots `updateWallpaperStore()` writes, then restarts WallpaperAgent. Leaving a selection in
+    /// place with no process left running to maintain it produces stale, frozen or blank wallpaper
+    /// state. No restart when this extension isn't selected, so switching between two image
+    /// wallpapers doesn't restart WallpaperAgent for nothing.
     func remove() {
         lastWallpaper = nil
-        lastPublishedImageURL = nil
-        lastPublishedVideoURL = nil
+        lastPublished = nil
+        // Even when our wallpaper isn't selected: the screen saver can be set without it.
+        ScreensaverMemory.restore()
         let storeURL = URL(fileURLWithPath: storePath)
         guard let data = try? Data(contentsOf: storeURL),
             var store = try? PropertyListSerialization.propertyList(
@@ -392,8 +384,7 @@ final class LockScreenExtensionBridge {
         }
     }
 
-    /// Same recursive slot-walk as `AerialsInjector.clearStaleAerialSlots(in:assetID:)`, keyed on
-    /// this extension's `Provider` id instead of an aerials assetID.
+    /// Empties the choices of every slot selecting this extension's `Provider` id.
     @discardableResult
     private static func clearOwnSlots(in dict: inout [String: Any], providerID: String) -> Bool {
         var changed = false
@@ -423,7 +414,8 @@ final class LockScreenExtensionBridge {
         return (first["Provider"] as? String) == providerID
     }
 
-    private func restartWallpaperAgent() {
+    /// `killall` needs no permission, and launchd starts the agent again with fresh state.
+    func restartWallpaperAgent() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
         task.arguments = ["WallpaperAgent"]
