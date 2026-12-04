@@ -25,6 +25,16 @@ final class YouTubeImportViewModel: ObservableObject {
     @Published var isTranscoding = false
     @Published var downloadResult: YtDlpDownloadResult?
     @Published var errorMessage: String?
+    private var downloadTask: Task<Void, Never>?
+    /// Which download progress is listened to: reports already on their way from a stopped one
+    /// are not.
+    private var currentDownload: UUID?
+    /// Stands in for yt-dlp in tests.
+    private let executable: String?
+
+    init(executable: String? = nil) {
+        self.executable = executable
+    }
 
     func reset() {
         urlString = ""
@@ -58,14 +68,8 @@ final class YouTubeImportViewModel: ObservableObject {
         }
     }
 
-    func startDownload() async {
-        // A `Task { await startDownload() }` fired from a button/onSubmit action schedules
-        // asynchronously rather than running synchronously inline — a fast enough double-trigger
-        // (double-click, Return held down) can queue a second Task before the first one's own
-        // `isDownloading = true` below has actually run, so both reach this point believing no
-        // download is in progress. Guarding here, before anything else, closes that window: whichever
-        // one runs first wins, and the second exits immediately instead of starting a duplicate
-        // multi-hundred-MB download into its own separate scratch directory.
+    func startDownload() {
+        // A fast double trigger (double-click, Return held down) must not start two downloads.
         guard !isDownloading else { return }
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -73,22 +77,48 @@ final class YouTubeImportViewModel: ObservableObject {
         isDownloading = true
         downloadProgress = 0
         isTranscoding = false
-        defer {
+        let id = UUID()
+        currentDownload = id
+        let includeAudio = includeAudio
+        let start = trimEnabled ? trimStart : nil
+        let end = trimEnabled ? trimEnd : nil
+        downloadTask = Task {
+            do {
+                let result = try await YtDlpService.download(
+                    url: trimmed, includeAudio: includeAudio, start: start, end: end, executable: executable,
+                    onProgress: { progress in
+                        guard self.currentDownload == id else { return }
+                        self.downloadProgress = progress
+                    },
+                    onTranscodingStart: {
+                        guard self.currentDownload == id else { return }
+                        self.isTranscoding = true
+                    }
+                )
+                // Stopped after the file was ready.
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: result.fileURL.deletingLastPathComponent())
+                    return
+                }
+                downloadResult = result
+            } catch {
+                // After a stop this state may belong to a new download.
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+            }
             isDownloading = false
             isTranscoding = false
         }
-        do {
-            let result = try await YtDlpService.download(
-                url: trimmed,
-                includeAudio: includeAudio,
-                start: trimEnabled ? trimStart : nil,
-                end: trimEnabled ? trimEnd : nil,
-                onProgress: { [weak self] in self?.downloadProgress = $0 },
-                onTranscodingStart: { [weak self] in self?.isTranscoding = true }
-            )
-            downloadResult = result
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+    }
+
+    /// Keeps the address and the chosen options, so it can be tried again.
+    func stopDownload() {
+        guard isDownloading else { return }
+        downloadTask?.cancel()
+        downloadTask = nil
+        currentDownload = nil
+        isDownloading = false
+        isTranscoding = false
+        downloadProgress = 0
     }
 }

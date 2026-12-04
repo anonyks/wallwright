@@ -109,22 +109,28 @@ enum YtDlpService {
     /// retried further than once — if it's a genuinely unavailable/private/region-locked video, a
     /// second identical attempt won't fix that either, and would just cost another full download's
     /// worth of bandwidth for nothing.
+    ///
+    /// Cancelling the calling task ends yt-dlp or the conversion after it, removes what was
+    /// downloaded and throws `CancellationError`, without a retry. `executable` stands in for
+    /// yt-dlp in tests.
     static func download(
         url: String,
         includeAudio: Bool,
         start: Double?,
         end: Double?,
+        executable: String? = nil,
         onProgress: @escaping (Double) -> Void,
         onTranscodingStart: @escaping () -> Void = {}
     ) async throws -> YtDlpDownloadResult {
         do {
             return try await attemptDownload(
-                url: url, includeAudio: includeAudio, start: start, end: end,
+                url: url, includeAudio: includeAudio, start: start, end: end, executable: executable,
                 onProgress: onProgress, onTranscodingStart: onTranscodingStart
             )
         } catch {
+            try Task.checkCancellation()
             return try await attemptDownload(
-                url: url, includeAudio: includeAudio, start: start, end: end,
+                url: url, includeAudio: includeAudio, start: start, end: end, executable: executable,
                 onProgress: onProgress, onTranscodingStart: onTranscodingStart
             )
         }
@@ -135,11 +141,12 @@ enum YtDlpService {
         includeAudio: Bool,
         start: Double?,
         end: Double?,
+        executable: String?,
         onProgress: @escaping (Double) -> Void,
         onTranscodingStart: @escaping () -> Void
     ) async throws -> YtDlpDownloadResult {
-        guard let ytDlp = ytDlpPath else { throw YtDlpError.notInstalled }
-        guard VideoTranscoder.isAvailable else { throw YtDlpError.ffmpegMissing }
+        guard let ytDlp = executable ?? ytDlpPath else { throw YtDlpError.notInstalled }
+        guard executable != nil || VideoTranscoder.isAvailable else { throw YtDlpError.ffmpegMissing }
 
         let workDir = FileManager.default.temporaryDirectory.appending(path: "ytdlp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
@@ -203,11 +210,12 @@ enum YtDlpService {
         // the file reaches the review-sheet flow) — any such failure has to clean up `workDir`
         // itself here, or a failed/cancelled download just leaves its full video download sitting
         // in `/tmp` forever. Confirmed live: this was previously unhandled on every error path.
+        defer {
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+        }
         do {
-            try process.run()
-            await withCheckedContinuation { continuation in
-                process.terminationHandler = { _ in continuation.resume() }
-            }
+            try await ProcessRunner.runUntilExit(process)
             stdoutPipe.fileHandleForReading.readabilityHandler = nil
             stderrPipe.fileHandleForReading.readabilityHandler = nil
 

@@ -138,8 +138,13 @@ enum VideoTranscoder {
     /// `reencode: false` does a stream copy (near-instant, lossless — just repackaging an
     /// already-compatible codec into an mp4 container). `reencode: true` actually re-encodes an
     /// incompatible codec (AV1/VP9/etc.) to H.264, scaled down to `maxWidth`×`maxHeight` if needed.
-    private static func convert(_ source: URL, reencode: Bool, outputDirectory: URL?, deleteSourceOnSuccess: Bool) async throws -> URL {
-        guard let ffmpeg = ffmpegPath else { throw VideoTranscoderError.ffmpegMissing }
+    ///
+    /// Cancelling the calling task ends ffmpeg, removes the half-made file and throws
+    /// `CancellationError`. `executable` stands in for ffmpeg in tests.
+    static func convert(
+        _ source: URL, reencode: Bool, outputDirectory: URL?, deleteSourceOnSuccess: Bool, executable: String? = nil
+    ) async throws -> URL {
+        guard let ffmpeg = executable ?? ffmpegPath else { throw VideoTranscoderError.ffmpegMissing }
         let destinationDir = outputDirectory ?? source.deletingLastPathComponent()
         let destination = destinationDir.appending(path: source.deletingPathExtension().lastPathComponent + "-h264.mp4")
 
@@ -172,7 +177,6 @@ enum VideoTranscoder {
             syncQueue.sync { stderrData.append(chunk) }
         }
 
-        try process.run()
         // A generous 5-minute ceiling, not a tight one, same as VideoCropDetector.crop's own
         // re-encode — a legitimately long import on a slow machine deserves real time. Still
         // bounded, though: without this, a truly stuck ffmpeg process (rare, but real on certain
@@ -185,10 +189,16 @@ enum VideoTranscoder {
             timedOut = true
             process.terminate()
         }
-        await withCheckedContinuation { continuation in
-            process.terminationHandler = { _ in continuation.resume() }
+        defer {
+            timeoutTask.cancel()
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
         }
-        timeoutTask.cancel()
+        do {
+            try await ProcessRunner.runUntilExit(process)
+        } catch is CancellationError {
+            if process.processIdentifier != 0 { try? FileManager.default.removeItem(at: destination) }
+            throw CancellationError()
+        }
         stderrPipe.fileHandleForReading.readabilityHandler = nil
 
         if timedOut {

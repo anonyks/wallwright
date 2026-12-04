@@ -100,12 +100,20 @@ struct YouTubeImportSheet: View {
                             Text("\(Int(model.downloadProgress * 100))%")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text("Keeps downloading if you close this.")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
                         } else {
-                            Button("Download") { Task { await model.startDownload() } }
+                            Button("Download") { model.startDownload() }
                                 .buttonStyle(.glassProminent)
+                        }
+
+                        if model.isDownloading {
+                            HStack {
+                                Text("Keeps downloading if you close this.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Spacer()
+                                Button("Stop") { model.stopDownload() }
+                                    .controlSize(.small)
+                            }
                         }
                     }
                 }
@@ -127,12 +135,13 @@ struct YouTubeImportSheet: View {
                         viewModel.cleanupScratchSource(downloadResult.fileURL)
                     }
                     viewModel.isYouTubeImportReveal = false
-                    model.reset()
+                    // A running download stays on show, and stoppable, when reopened.
+                    if !model.isDownloading { model.reset() }
                 }
             }
         }
         .padding(20)
-        .frame(width: 440, height: 460)
+        .frame(width: 440, height: 520)
     }
 
     private func qualityEstimate(_ info: YtDlpVideoInfo) -> some View {

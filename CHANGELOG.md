@@ -9,6 +9,8 @@ All notable changes to Wallwright are documented here. Format follows
 - A stop button on a downloading card in the six browse sources and Steam Workshop, and a Stop
   button for Direct URL and the Steam Workshop import panel. Closing either panel during a
   download now keeps the download on show when it is reopened.
+- A Stop button for YouTube downloads, which also stops the conversion that can follow and
+  removes what was downloaded. The address and options stay for another try.
 - Each wallpaper keeps its own clock setup: format, sizes, color, alignment, opacity, seconds,
   24-hour time, Summit line length and position. It is saved as you edit and applied when you
   switch back. Showing the clock and dragging mode stay global.
@@ -71,6 +73,9 @@ All notable changes to Wallwright are documented here. Format follows
   smaller.
 - A video whose picture doesn't start right at the beginning of the file got no lock screen still
   of its own, and the small library preview was used instead.
+- Closing the YouTube import window with its Close button during a download no longer forgets
+  the download. It stayed running out of sight, and a second one could be started over it.
+- The YouTube import window was too short with Trim open, which squeezed its contents.
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - Quitting Wallwright, or switching to an image, no longer leaves Wallwright as your screen
   saver. It could remember itself as your previous screen saver, or fail to remember yours.
