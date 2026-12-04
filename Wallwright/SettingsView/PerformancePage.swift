@@ -75,6 +75,7 @@ struct PerformancePage: SettingsPage {
                     Text("Pause").tag(GSPlayback.pause)
                     Text("Stop (free memory)").tag(GSPlayback.stop)
                 }
+                .help("Pause and Stop also keep the lock screen on a still picture")
 
                 Picker("Low power conditions", selection: $viewModel.settings.lowPowerConditions) {
                     Text("Keep Running").tag(GSPlayback.keepRunning)

@@ -565,6 +565,7 @@ class GlobalSettingsViewModel: ObservableObject {
     var didCurrentWallpaperChangeCancellable: Cancellable?
     var didAddToLoginItemCancellable: Cancellable?
     var didChangeAdjustMenuBarTintCancellable: Cancellable?
+    var didChangeBatteryPolicyCancellable: Cancellable?
     var didChangeVideoFitCancellable: Cancellable?
     var didChangeShowClockOverlayCancellable: Cancellable?
     var didOtherAudioChangeCancellable: Cancellable?
@@ -633,6 +634,7 @@ class GlobalSettingsViewModel: ObservableObject {
         didCurrentWallpaperChangeCancellable?.cancel()
         didAddToLoginItemCancellable?.cancel()
         didChangeAdjustMenuBarTintCancellable?.cancel()
+        didChangeBatteryPolicyCancellable?.cancel()
         didChangeShowClockOverlayCancellable?.cancel()
         didOtherAudioChangeCancellable?.cancel()
         otherAudioPolicyCancellable?.cancel()
@@ -658,6 +660,14 @@ class GlobalSettingsViewModel: ObservableObject {
         // re-running `didCurrentWallpaperChange`'s image branch (a "slow, 1-2s" IPC call) for a
         // main-screen wallpaper that hadn't changed at all.
         var lastMainWallpaper: WEWallpaper?
+        // Subscribed before the wallpaper below, so the first lock screen publish already has it.
+        self.didChangeBatteryPolicyCancellable =
+        self.$settings
+            .map { LockScreenExtensionBridge.keepsStillOnBattery($0.laptopOnBattery) }
+            .removeDuplicates()
+            .sink { still in
+                DesktopUpdates.refresh { LockScreenExtensionBridge.shared.setStillOnBattery(still) }
+            }
         self.didCurrentWallpaperChangeCancellable =
         AppDelegate.shared.wallpaperViewModel.$wallpapers
             .sink { [weak self] wallpapers in

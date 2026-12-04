@@ -36,6 +36,9 @@ All notable changes to Wallwright are documented here. Format follows
 - Wallpaper folders added, removed or renamed in Finder show up without a relaunch.
 
 ### Changed
+- "Laptop on battery" set to Pause or Stop now applies to the lock screen too: on battery it
+  shows a still picture instead of playing the video. For a video that opens on a blank frame,
+  that picture is taken from further into it.
 - New wallpapers start with the Custom clock color.
 - Changing the desktop wallpaper dissolves from the old one to the new one instead of cutting.
   Between videos, the old picture is held still while the new video loads; a few videos can
@@ -66,6 +69,8 @@ All notable changes to Wallwright are documented here. Format follows
 - The still shown on the lock screen until the video starts was only 640 pixels wide, so it looked
   soft and then snapped sharp. It is now made at the screen's size, or the video's if that is
   smaller.
+- A video whose picture doesn't start right at the beginning of the file got no lock screen still
+  of its own, and the small library preview was used instead.
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - Quitting Wallwright, or switching to an image, no longer leaves Wallwright as your screen
   saver. It could remember itself as your previous screen saver, or fail to remember yours.

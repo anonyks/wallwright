@@ -65,7 +65,7 @@ enum WallpaperChangeHook {
                 return
             }
 
-            // Bounded the same way `firstFramePosterURL`'s decode wait is — a misbehaving user
+            // Bounded the same way the lock screen still's frame wait is: a misbehaving user
             // script that never exits shouldn't be able to leak a process indefinitely. Waiting
             // right here on `queue` (serial) also means a second wallpaper change can't launch a
             // new instance of the script until this one has finished or been killed, rather than

@@ -54,4 +54,10 @@ struct LockScreenExchangeConfig: Codable, Equatable {
     /// image wallpaper, where `imageFileName` alone is shown. Same path-traversal hardening as
     /// `imageFileName`.
     var videoFileName: String?
+    /// "Laptop on battery" is set to pause or stop: on battery, show `imageFileName` instead of
+    /// playing the video. Absent means play.
+    var stillOnBattery: Bool?
+    /// A frame from further into the video, for that battery still when the first frame is blank.
+    /// Resolved like `imageFileName`. Absent means `imageFileName` will do.
+    var batteryImageFileName: String?
 }

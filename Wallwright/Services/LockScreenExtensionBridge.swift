@@ -29,6 +29,7 @@ final class LockScreenExtensionBridge {
     ).expandingTildeInPath
     private let imageFileName = "lock-screen.jpg"
     private let videoFileName = "lock-screen.mov"
+    private let batteryImageFileName = "lock-screen-battery.jpg"
 
     /// The wallpaper last handed to `publish(wallpaper:)`, so `republishCurrent()` can re-assert
     /// our selection without the caller needing to carry a `WEWallpaper` around.
@@ -40,6 +41,10 @@ final class LockScreenExtensionBridge {
     /// WallpaperAgent being killed and relaunched every few seconds, which never let playback run
     /// long enough to look alive.
     private var lastPublished: PublishedContent?
+    /// The configuration the extension has now, kept so a settings change can be passed on alone.
+    private var lastConfig: LockScreenExchangeConfig?
+    /// From "Laptop on battery". Only touched on the `DesktopUpdates` queue.
+    private var stillOnBattery = false
 
     /// The files of one publish, with their sizes and dates: a crop rewrites a video under the
     /// same name, and the lock screen has to get the new one.
@@ -65,71 +70,135 @@ final class LockScreenExtensionBridge {
 
     private init() {}
 
-    /// Publishes a video wallpaper, with the video's own first frame as the poster (see
-    /// `firstFramePosterURL`), falling back to the wallpaper's existing preview thumbnail if that
-    /// decode fails for any reason.
+    /// Publishes a video wallpaper, with the video's own first frame as the poster (see `poster`),
+    /// falling back to the wallpaper's existing preview thumbnail if that decode fails for any
+    /// reason.
     func publish(wallpaper: WEWallpaper) {
         lastWallpaper = wallpaper
-        let videoURL = wallpaper.wallpaperDirectory.appending(path: wallpaper.project.file)
-        let posterURL =
-            firstFramePosterURL(for: videoURL, in: wallpaper.wallpaperDirectory)
-            ?? wallpaper.wallpaperDirectory.appending(path: wallpaper.project.preview)
-        publish(imageURL: posterURL, videoURL: videoURL)
+        let directory = wallpaper.wallpaperDirectory
+        let videoURL = directory.appending(path: wallpaper.project.file)
+        let poster = Self.poster(for: videoURL, in: directory)
+        publish(
+            imageURL: poster ?? directory.appending(path: wallpaper.project.preview),
+            videoURL: videoURL,
+            batteryImageURL: poster.flatMap { Self.batteryStill(for: videoURL, in: directory, poster: $0) })
     }
 
-    /// Generates a poster from the video's own actual first frame (time zero), not
-    /// `project.preview` — that field is a representative thumbnail picked at import time, often
-    /// from partway through the clip, which made the lock screen look like it was "resuming
-    /// mid-playback" for the brief instant between the poster showing and the first real decoded
-    /// video frame arriving (reported live, 2026-10-29). Saved in the wallpaper's folder and used
-    /// again, so repeated publishes of the same wallpaper still compare equal in
-    /// `publish(imageURL:videoURL:)`'s own already-selected check. Same `AVAssetImageGenerator`
-    /// configuration as `VideoImporter.regenerateThumbnail(for:atSeconds:)`'s own exact-frame
-    /// capture. Returns nil (caller falls back to `project.preview`) on any failure: a
-    /// slightly-wrong poster frame is a cosmetic issue, not worth failing the whole publish over.
-    private func firstFramePosterURL(for videoURL: URL, in directory: URL) -> URL? {
-        let bounds = Self.largestPanelPixels()
+    /// The video's own actual first frame (time zero), not `project.preview`: that is a thumbnail
+    /// picked at import time, often from partway through the clip, which made the lock screen look
+    /// like it was "resuming mid-playback" until the first decoded video frame arrived (reported
+    /// live, 2026-10-29). Saved in the wallpaper's folder and used again, so repeated publishes of
+    /// the same wallpaper still compare equal in `publish(imageURL:videoURL:)`'s own
+    /// already-selected check. Returns nil (caller falls back to `project.preview`) on any failure.
+    static func poster(for videoURL: URL, in directory: URL) -> URL? {
+        let bounds = largestPanelPixels()
         // Reuse a previously-generated poster rather than re-decoding frame zero on every single
         // publish (every unlock/screensaver-stop that re-asserts the same unchanged wallpaper).
-        if let saved = Self.savedPoster(in: directory, for: videoURL, covering: bounds) { return saved }
+        if let saved = savedPoster(in: directory, for: videoURL, covering: bounds) { return saved }
+        guard let image = frame(of: videoURL, at: .zero, fitting: bounds) else { return nil }
+        return save(image, in: directory, covering: bounds, prefix: posterPrefix)
+    }
 
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        // The poster fills the screen until the video starts, so anything smaller shows as a soft
-        // picture that snaps sharp. A video smaller than this isn't scaled up.
-        generator.maximumSize = bounds
+    /// Where in a video to look for a picture, as fractions of its length: the quarters first, then
+    /// between them.
+    private static let stillSearchPoints = [0.25, 0.5, 0.75, 0.125, 0.375, 0.625, 0.875]
 
-        let semaphore = DispatchSemaphore(value: 0)
-        var resultImage: CGImage?
-        generator.generateCGImageAsynchronously(for: .zero) { cgImage, _, _ in
-            resultImage = cgImage
-            semaphore.signal()
+    /// A picture for the battery still when the first frame has none: some videos open on solid
+    /// black or white, which would then stay on the lock screen. Nil when the poster will do, or
+    /// when nothing better is found.
+    static func batteryStill(for videoURL: URL, in directory: URL, poster: URL) -> URL? {
+        guard isBlank(poster) else { return nil }
+        let bounds = largestPanelPixels()
+        if let saved = savedPoster(in: directory, for: videoURL, covering: bounds, prefix: batteryStillPrefix) {
+            return saved
         }
-        // Bounded, not indefinite — an unreadable/corrupt video would otherwise hang this queue's
-        // thread forever. 3s is generous for a single-frame decode; this only runs once per
-        // wallpaper directory thanks to the cache check above, not on every publish.
-        guard semaphore.wait(timeout: .now() + 3) == .success else {
-            WWLog.aerial.error("LockScreenExtensionBridge: timed out generating first-frame poster")
-            return nil
+        let duration = CMTimeGetSeconds(AVURLAsset(url: videoURL).duration)
+        guard duration.isFinite, duration > 0 else { return nil }
+        for fraction in stillSearchPoints {
+            let time = CMTime(seconds: duration * fraction, preferredTimescale: 600)
+            if let image = frame(of: videoURL, at: time, fitting: bounds), !isBlank(image) {
+                return save(image, in: directory, covering: bounds, prefix: batteryStillPrefix)
+            }
         }
+        return nil
+    }
 
-        guard let cgImage = resultImage, let data = NSImage(cgImage: cgImage, size: .zero).jpegData else {
-            return nil
+    static func isBlank(_ url: URL) -> Bool {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 64,
+        ] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        else { return false }
+        return isBlank(image)
+    }
+
+    /// Nearly one flat shade: brightness varies by under 4 of 255, which leaves room for the noise
+    /// of compression but not for anything to look at.
+    static func isBlank(_ image: CGImage) -> Bool {
+        let width = 64, height = 36
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
-        let posterURL = directory.appending(path: Self.posterName(covering: bounds))
+        guard drawn else { return false }
+        let mean = pixels.reduce(0.0) { $0 + Double($1) } / Double(pixels.count)
+        let variance = pixels.reduce(0.0) { $0 + pow(Double($1) - mean, 2) } / Double(pixels.count)
+        return variance.squareRoot() < 4
+    }
+
+    /// The exact frame at `time`, no bigger than `bounds`: a still fills the screen, so anything
+    /// smaller than that shows as soft. A video smaller than this isn't scaled up.
+    ///
+    /// A video whose picture starts after zero has no frame exactly there, and asking for one fails
+    /// ("Cannot Open"), so the next frame the video does have is taken, however much later.
+    static func frame(of videoURL: URL, at time: CMTime, fitting bounds: CGSize) -> CGImage? {
+        let asset = AVURLAsset(url: videoURL)
+        for tolerance in [CMTime.zero, CMTime.positiveInfinity] {
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = tolerance
+            generator.maximumSize = bounds
+
+            let semaphore = DispatchSemaphore(value: 0)
+            var result: CGImage?
+            generator.generateCGImageAsynchronously(for: time) { image, _, _ in
+                result = image
+                semaphore.signal()
+            }
+            // Bounded, not indefinite: an unreadable or corrupt video would otherwise hang this
+            // queue's thread forever. 3s is generous for a single frame, and saved stills are reused.
+            guard semaphore.wait(timeout: .now() + 3) == .success else {
+                WWLog.aerial.error("LockScreenExtensionBridge: timed out reading a frame for a still")
+                return nil
+            }
+            if let result { return result }
+        }
+        return nil
+    }
+
+    private static func save(_ image: CGImage, in directory: URL, covering bounds: CGSize, prefix: String) -> URL? {
+        guard let data = NSImage(cgImage: image, size: .zero).jpegData else { return nil }
+        let url = directory.appending(path: posterName(covering: bounds, prefix: prefix))
         do {
-            try data.write(to: posterURL, options: .atomic)
-            Self.removePosters(in: directory, except: posterURL)
-            return posterURL
+            try data.write(to: url, options: .atomic)
+            removePosters(in: directory, except: url, prefix: prefix)
+            return url
         } catch {
-            WWLog.aerial.error("LockScreenExtensionBridge: failed to write first-frame poster: \(error)")
+            WWLog.aerial.error("LockScreenExtensionBridge: failed to write a lock screen still: \(error)")
             return nil
         }
     }
 
-    private static let posterPrefix = "lock-screen-poster"
+    static let posterPrefix = "lock-screen-poster"
+    static let batteryStillPrefix = "lock-screen-battery"
 
     /// The widest and tallest panel sizes among the connected screens, asleep ones included. The
     /// panel's own pixels, not those of a scaled "More Space" mode, which renders bigger than the
@@ -151,31 +220,34 @@ final class LockScreenExtensionBridge {
 
     /// The name says what screen size the poster was made for, which its own size can't: a poster
     /// of a small video is smaller than the screen and still as good as it gets.
-    static func posterName(covering bounds: CGSize) -> String {
-        "\(posterPrefix)-\(Int(bounds.width))x\(Int(bounds.height)).jpg"
+    static func posterName(covering bounds: CGSize, prefix: String = posterPrefix) -> String {
+        "\(prefix)-\(Int(bounds.width))x\(Int(bounds.height)).jpg"
     }
 
     /// A poster already made for a screen at least this big, from the video as it is now. One made
     /// for a bigger screen stays in use, so plugging a monitor in and out doesn't remake it.
-    static func savedPoster(in directory: URL, for video: URL, covering bounds: CGSize) -> URL? {
-        posters(in: directory).first { poster in
+    static func savedPoster(
+        in directory: URL, for video: URL, covering bounds: CGSize, prefix: String = posterPrefix
+    ) -> URL? {
+        posters(in: directory, prefix: prefix).first { poster in
             let size = poster.deletingPathExtension().lastPathComponent
-                .dropFirst(posterPrefix.count + 1).split(separator: "x").compactMap { Int($0) }
+                .dropFirst(prefix.count + 1).split(separator: "x").compactMap { Int($0) }
             return size.count == 2 && size[0] >= Int(bounds.width) && size[1] >= Int(bounds.height)
                 && isPoster(poster, currentFor: video)
         }
     }
 
     /// Also takes away the unsized, 640 pixel posters of earlier versions.
-    static func removePosters(in directory: URL, except kept: URL) {
-        for poster in posters(in: directory) where poster.lastPathComponent != kept.lastPathComponent {
+    static func removePosters(in directory: URL, except kept: URL, prefix: String = posterPrefix) {
+        for poster in posters(in: directory, prefix: prefix)
+        where poster.lastPathComponent != kept.lastPathComponent {
             try? FileManager.default.removeItem(at: poster)
         }
     }
 
-    private static func posters(in directory: URL) -> [URL] {
+    private static func posters(in directory: URL, prefix: String) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.filter { $0.hasPrefix(posterPrefix) && $0.hasSuffix(".jpg") }
+        return names.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".jpg") }
             .map { directory.appending(path: $0) }
     }
 
@@ -206,8 +278,8 @@ final class LockScreenExtensionBridge {
     /// "changed" notification (so an already-running extension re-reads it immediately rather
     /// than waiting for the next `acquire`), then selects this extension in `Store/Index.plist`
     /// and restarts WallpaperAgent.
-    func publish(imageURL: URL, videoURL: URL? = nil) {
-        let content = PublishedContent([imageURL] + (videoURL.map { [$0] } ?? []))
+    func publish(imageURL: URL, videoURL: URL? = nil, batteryImageURL: URL? = nil) {
+        let content = PublishedContent([imageURL] + [videoURL, batteryImageURL].compactMap { $0 })
         if content == lastPublished, isCurrentlySelected() {
             WWLog.aerial.notice("LockScreenExtensionBridge: already selected with unchanged content, skipping restart")
             return
@@ -223,30 +295,21 @@ final class LockScreenExtensionBridge {
             if let videoURL {
                 try Self.atomicCopy(from: videoURL, to: exchangeDir.appendingPathComponent(videoFileName))
             }
+            if let batteryImageURL {
+                try Self.atomicCopy(
+                    from: batteryImageURL, to: exchangeDir.appendingPathComponent(batteryImageFileName))
+            }
         } catch {
             WWLog.aerial.error("LockScreenExtensionBridge: failed to copy lock-screen asset: \(error)")
             return
         }
 
         let config = LockScreenExchangeConfig(
-            imageFileName: imageFileName, videoFileName: videoURL != nil ? videoFileName : nil
+            imageFileName: imageFileName, videoFileName: videoURL != nil ? videoFileName : nil,
+            stillOnBattery: stillOnBattery,
+            batteryImageFileName: batteryImageURL != nil ? batteryImageFileName : nil
         )
-        guard let data = try? JSONEncoder().encode(config) else {
-            WWLog.aerial.error("LockScreenExtensionBridge: failed to encode configuration.json")
-            return
-        }
-        let configURL = exchangeDir.appendingPathComponent(LockScreenExchangeConfig.fileName)
-        do {
-            try data.write(to: configURL, options: .atomic)
-        } catch {
-            WWLog.aerial.error("LockScreenExtensionBridge: failed to write configuration.json: \(error)")
-            return
-        }
-
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(LockScreenExchangeConfig.changedNotification as CFString), nil, nil, true
-        )
+        guard hand(over: config) else { return }
 
         guard updateWallpaperStore() else {
             WWLog.aerial.error("LockScreenExtensionBridge: failed to update wallpaper store")
@@ -256,6 +319,39 @@ final class LockScreenExtensionBridge {
         lastPublished = content
         WWLog.aerial.notice("LockScreenExtensionBridge: published revision=\(config.revision), selecting extension")
         restartWallpaperAgent()
+    }
+
+    /// Writes configuration.json and tells a running extension to read it.
+    private func hand(over config: LockScreenExchangeConfig) -> Bool {
+        let configURL = LockScreenExchangeConfig.exchangeDirectory
+            .appendingPathComponent(LockScreenExchangeConfig.fileName)
+        do {
+            try JSONEncoder().encode(config).write(to: configURL, options: .atomic)
+        } catch {
+            WWLog.aerial.error("LockScreenExtensionBridge: failed to write configuration.json: \(error)")
+            return false
+        }
+        lastConfig = config
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(LockScreenExchangeConfig.changedNotification as CFString), nil, nil, true
+        )
+        return true
+    }
+
+    static func keepsStillOnBattery(_ policy: GSPlayback) -> Bool {
+        policy == .pause || policy == .stop
+    }
+
+    /// Passes a change of "Laptop on battery" on to the extension. Only the configuration is
+    /// written, so nothing restarts. Call on the `DesktopUpdates` queue.
+    func setStillOnBattery(_ still: Bool) {
+        guard still != stillOnBattery else { return }
+        stillOnBattery = still
+        guard var config = lastConfig else { return }
+        config.stillOnBattery = still
+        config.revision = UUID().uuidString
+        _ = hand(over: config)
     }
 
     /// Copies `source` to `destination` atomically, tolerating a destination that already exists
@@ -414,6 +510,7 @@ final class LockScreenExtensionBridge {
     func remove() {
         lastWallpaper = nil
         lastPublished = nil
+        lastConfig = nil
         // Even when our wallpaper isn't selected: the screen saver can be set without it.
         ScreensaverMemory.restore()
         let storeURL = URL(fileURLWithPath: storePath)

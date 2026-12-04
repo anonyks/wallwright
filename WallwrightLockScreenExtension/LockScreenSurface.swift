@@ -31,7 +31,11 @@ import IOSurface
 final class LockScreenSurface {
     let context: CAContext
     private let root: CALayer
-    private(set) var currentImageSurface: IOSurface?
+    private var currentImageSurface: IOSurface?
+    /// A frame with a picture in it, for the battery still when the first frame is blank. Decoded
+    /// when first shown.
+    private var batteryImageName: String?
+    private var batteryImageSurface: IOSurface?
 
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
@@ -51,6 +55,8 @@ final class LockScreenSurface {
     /// The video this surface should play. The player for it only exists while the screen is
     /// locked: an idle one still holds a hardware decoder (measured 30MB) on the unlocked desktop.
     private var videoURL: URL?
+    /// "Laptop on battery" asks for the still instead of the video while on battery.
+    private var stillOnBattery = false
     /// Delays the release after unlock, so a quick re-lock reuses the player.
     private var releaseTimer: Timer?
     private static let releaseDelay: TimeInterval = 5
@@ -79,15 +85,32 @@ final class LockScreenSurface {
     /// synchronizing with the frame timer from an XPC callout.
     func applyImage(relativeImageName: String) throws {
         stopVideo()
+        batteryImageName = nil
+        batteryImageSurface = nil
+        let surface = try Self.surface(named: relativeImageName)
+        currentImageSurface = surface
+        installContents(surface)
+    }
+
+    private static func surface(named relativeImageName: String) throws -> IOSurface {
         let url = try WallpaperPrivateRuntime.asset(relativeImageName)
         guard let image = NSImage(contentsOf: url),
             let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else {
             throw WallpaperPrivateRuntime.failure("Could not decode lock-screen image: \(relativeImageName)")
         }
-        let surface = try Self.ioSurface(from: cgImage)
-        currentImageSurface = surface
-        installContents(surface)
+        return try ioSurface(from: cgImage)
+    }
+
+    /// What to show while no video plays, also `snapshot`'s answer.
+    var stillSurface: IOSurface? {
+        guard holdsStill, let batteryImageName else { return currentImageSurface }
+        if batteryImageSurface == nil { batteryImageSurface = try? Self.surface(named: batteryImageName) }
+        return batteryImageSurface ?? currentImageSurface
+    }
+
+    private func showStill() {
+        if let stillSurface { installContents(stillSurface) }
     }
 
     /// Shows `relativePosterName` immediately (so there's never a blank frame while the video
@@ -96,8 +119,13 @@ final class LockScreenSurface {
     /// background" decode path in this app (see `VideoWallpaperViewModel`), nobody expects sound
     /// from behind the lock screen. Loops via the same `AVPlayerItemDidPlayToEndTime` + seek-to-
     /// zero pattern already proven in `VideoWallpaperViewModel.swift`.
-    func applyVideo(relativeVideoName: String, relativePosterName: String) throws {
+    func applyVideo(
+        relativeVideoName: String, relativePosterName: String, stillOnBattery: Bool, batteryStillName: String?
+    ) throws {
         try applyImage(relativeImageName: relativePosterName)
+        self.stillOnBattery = stillOnBattery
+        batteryImageName = batteryStillName
+        showStill()
 
         let url = try WallpaperPrivateRuntime.asset(relativeVideoName)
         videoURL = url
@@ -170,7 +198,7 @@ final class LockScreenSurface {
         releaseTimer = nil
         guard player != nil else { return }
         removePlayer()
-        if let currentImageSurface { installContents(currentImageSurface) }
+        showStill()
         WallpaperPrivateRuntime.log("Released video player")
     }
 
@@ -248,10 +276,14 @@ final class LockScreenSurface {
         ))
     }
 
-    private func targetFrameRate() -> Double {
+    private static func isOnBattery() -> Bool {
         let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         let source = snapshot.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
-        return min(sourceFrameRate, source == kIOPSBatteryPowerValue ? 30 : 60)
+        return source == kIOPSBatteryPowerValue
+    }
+
+    private func targetFrameRate() -> Double {
+        min(sourceFrameRate, Self.isOnBattery() ? 30 : 60)
     }
 
     /// How often to ask the video for a new frame. Asking just as often as a 60fps video makes
@@ -266,17 +298,31 @@ final class LockScreenSurface {
         target > 30.5 && source <= target + 0.5 ? target * 2 : target
     }
 
+    private var holdsStill: Bool { stillOnBattery && Self.isOnBattery() }
+
     /// Starts, stops or re-times playback to match the display and power state right now.
     private func updatePlayback() {
-        if CGDisplayIsAsleep(displayID) != 0 {
+        if holdsStill {
+            // Unplugged while locked: drop the player, which puts the still back.
+            guard player != nil else { return }
+            WallpaperPrivateRuntime.log("On battery: showing the still")
+            stopFrameTimer()
+            releasePlayer()
+        } else if CGDisplayIsAsleep(displayID) != 0 {
             guard frameTimer != nil else { return }
             WallpaperPrivateRuntime.log("Display asleep — paused playback")
             stopFrameTimer()
             player?.pause()
         } else if frameTimer == nil || timerRate != targetFrameRate() {
-            startFrameTimer()
-            player?.play()
+            startPlayback()
         }
+    }
+
+    private func startPlayback() {
+        guard let videoURL else { return }
+        if player == nil { makePlayer(for: videoURL) }
+        startFrameTimer()
+        player?.play()
     }
 
     private func installContents(_ surface: IOSurface) {
@@ -336,9 +382,10 @@ final class LockScreenSurface {
     /// drives this directly from the real Darwin lock/unlock notifications, not from WallpaperAgent's
     /// own (much coarser) acquire/invalidate lifecycle.
     func pauseVideo() {
-        guard player != nil else { return }
+        // The monitor runs without a player too, while on battery shows the still.
         playbackMonitor?.invalidate()
         playbackMonitor = nil
+        guard player != nil else { return }
         stopFrameTimer()
         player?.pause()
         releaseTimer?.invalidate()
@@ -352,21 +399,28 @@ final class LockScreenSurface {
     /// Reverses `pauseVideo()`. A no-op if there's no video configured (image-only wallpaper) or
     /// it's already running.
     func resumeVideo() {
-        guard let videoURL, playbackMonitor == nil else { return }
+        guard videoURL != nil, playbackMonitor == nil else { return }
         releaseTimer?.invalidate()
         releaseTimer = nil
-        if player == nil { makePlayer(for: videoURL) }
         let monitor = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updatePlayback() }
         }
         playbackMonitor = monitor
         RunLoop.main.add(monitor, forMode: .common)
+        // The monitor above starts the video if the power cable is plugged in.
+        if holdsStill {
+            releasePlayer()
+            showStill()
+            WallpaperPrivateRuntime.log("Screen locked on battery: showing the still")
+            return
+        }
+        // The video starts from its first frame. A paused player keeps the frame it stopped on.
+        if player == nil { showStill() }
         // Started without asking whether the display is asleep: waiting on that answer here would
         // cost a full monitor tick (1s) before the first frame if the display reported asleep
         // while locking. If it really is asleep, the monitor pauses playback within a second.
         WallpaperPrivateRuntime.log("Starting playback; display reports asleep: \(CGDisplayIsAsleep(displayID) != 0)")
-        startFrameTimer()
-        player?.play()
+        startPlayback()
     }
 
     /// Tears down the player/timer/observer — called before switching to a different content type
@@ -499,7 +553,10 @@ final class LockScreenController {
     /// `acquire()` (a freshly created one).
     private static func apply(_ configuration: LockScreenExchangeConfig, to surface: LockScreenSurface) throws {
         if let videoFileName = configuration.videoFileName {
-            try surface.applyVideo(relativeVideoName: videoFileName, relativePosterName: configuration.imageFileName)
+            try surface.applyVideo(
+                relativeVideoName: videoFileName, relativePosterName: configuration.imageFileName,
+                stillOnBattery: configuration.stillOnBattery ?? false,
+                batteryStillName: configuration.batteryImageFileName)
         } else {
             try surface.applyImage(relativeImageName: configuration.imageFileName)
         }
@@ -554,7 +611,7 @@ final class LockScreenController {
 
     func snapshot(id value: Any?, reply: @escaping (Any?, Error?) -> Void) {
         guard let id = WallpaperPrivateRuntime.identifier(value), let surface = surfaces[id],
-            let imageSurface = surface.currentImageSurface
+            let imageSurface = surface.stillSurface
         else {
             reply(nil, WallpaperPrivateRuntime.failure("No lock-screen snapshot is available yet."))
             return

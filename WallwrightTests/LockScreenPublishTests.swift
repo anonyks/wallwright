@@ -92,6 +92,63 @@ final class LockScreenPublishTests: XCTestCase {
             [kept.lastPathComponent, "preview.jpg", "video.mp4"])
     }
 
+    func testOnlyPauseAndStopKeepTheStillOnBattery() {
+        XCTAssertFalse(LockScreenExtensionBridge.keepsStillOnBattery(.keepRunning))
+        XCTAssertTrue(LockScreenExtensionBridge.keepsStillOnBattery(.pause))
+        XCTAssertTrue(LockScreenExtensionBridge.keepsStillOnBattery(.stop))
+    }
+
+    func testTheBatteryChoiceReachesTheExtension() throws {
+        var config = LockScreenExchangeConfig(imageFileName: "a.jpg", videoFileName: "a.mov")
+        config.stillOnBattery = true
+
+        let read = try JSONDecoder().decode(
+            LockScreenExchangeConfig.self, from: JSONEncoder().encode(config))
+
+        XCTAssertEqual(read.stillOnBattery, true)
+    }
+
+    func testAConfigurationWithoutTheBatteryChoiceStillReads() throws {
+        let old = Data(#"{"version":1,"revision":"r","imageFileName":"a.jpg","videoFileName":"a.mov"}"#.utf8)
+
+        XCTAssertNil(try JSONDecoder().decode(LockScreenExchangeConfig.self, from: old).stillOnBattery)
+    }
+
+    private func picture(_ shade: (Int) -> CGFloat) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        for column in 0..<8 {
+            context.setFillColor(gray: shade(column), alpha: 1)
+            context.fill(CGRect(x: column * 80, y: 0, width: 80, height: 360))
+        }
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    func testASolidFrameIsBlank() throws {
+        XCTAssertTrue(LockScreenExtensionBridge.isBlank(try picture { _ in 0 }))
+        XCTAssertTrue(LockScreenExtensionBridge.isBlank(try picture { _ in 1 }))
+    }
+
+    func testAFrameWithAPictureIsNotBlank() throws {
+        XCTAssertFalse(LockScreenExtensionBridge.isBlank(try picture { $0 == 3 ? 0.5 : 0 }))
+    }
+
+    func testBatteryStillsAreKeptApartFromPosters() throws {
+        try write("video", to: video, at: 1_000)
+        let poster = LockScreenExtensionBridge.posterName(covering: screen)
+        let battery = LockScreenExtensionBridge.posterName(
+            covering: screen, prefix: LockScreenExtensionBridge.batteryStillPrefix)
+        for name in [poster, battery] { try write("x", to: root.appending(path: name), at: 1_500) }
+
+        XCTAssertEqual(savedPoster(covering: screen), poster)
+        LockScreenExtensionBridge.removePosters(in: root, except: root.appending(path: poster))
+
+        XCTAssertEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.path)),
+            [poster, battery, "video.mp4"])
+    }
+
     func testAnEmptyPosterIsRemade() throws {
         try write("video", to: video, at: 1_000)
         try write("", to: poster, at: 1_500)
