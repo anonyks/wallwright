@@ -63,6 +63,9 @@ All notable changes to Wallwright are documented here. Format follows
 ### Fixed
 - After a video was cropped, the lock screen kept the uncropped picture as the still shown before
   the video starts.
+- The still shown on the lock screen until the video starts was only 640 pixels wide, so it looked
+  soft and then snapped sharp. It is now made at the screen's size, or the video's if that is
+  smaller.
 - A hotkey cleared in Settings no longer comes back with its default at the next launch.
 - Quitting Wallwright, or switching to an image, no longer leaves Wallwright as your screen
   saver. It could remember itself as your previous screen saver, or fail to remember yours.

@@ -15,6 +15,7 @@
 
 import AVFoundation
 import AppKit
+import IOKit.graphics
 
 final class LockScreenExtensionBridge {
     static let shared = LockScreenExtensionBridge()
@@ -64,8 +65,9 @@ final class LockScreenExtensionBridge {
 
     private init() {}
 
-    /// Publishes a video wallpaper: the video's own first frame as the poster (see `firstFramePosterURL`), falling back to the
-    /// wallpaper's existing preview thumbnail if that decode fails for any reason.
+    /// Publishes a video wallpaper, with the video's own first frame as the poster (see
+    /// `firstFramePosterURL`), falling back to the wallpaper's existing preview thumbnail if that
+    /// decode fails for any reason.
     func publish(wallpaper: WEWallpaper) {
         lastWallpaper = wallpaper
         let videoURL = wallpaper.wallpaperDirectory.appending(path: wallpaper.project.file)
@@ -79,25 +81,25 @@ final class LockScreenExtensionBridge {
     /// `project.preview` — that field is a representative thumbnail picked at import time, often
     /// from partway through the clip, which made the lock screen look like it was "resuming
     /// mid-playback" for the brief instant between the poster showing and the first real decoded
-    /// video frame arriving (reported live, 2026-10-29). Written to a STABLE path, not a fresh temp
-    /// file per call, so repeated publishes of the same wallpaper still compare equal in
-    /// `publish(imageURL:videoURL:)`'s own already-selected debounce check. Same
-    /// `AVAssetImageGenerator` configuration as `VideoImporter.regenerateThumbnail(for:atSeconds:)`'s
-    /// own exact-frame capture. Returns nil (caller falls back to `project.preview`) on any failure
-    /// — a slightly-wrong poster frame is a cosmetic issue, not worth failing the whole publish over.
+    /// video frame arriving (reported live, 2026-10-29). Saved in the wallpaper's folder and used
+    /// again, so repeated publishes of the same wallpaper still compare equal in
+    /// `publish(imageURL:videoURL:)`'s own already-selected check. Same `AVAssetImageGenerator`
+    /// configuration as `VideoImporter.regenerateThumbnail(for:atSeconds:)`'s own exact-frame
+    /// capture. Returns nil (caller falls back to `project.preview`) on any failure: a
+    /// slightly-wrong poster frame is a cosmetic issue, not worth failing the whole publish over.
     private func firstFramePosterURL(for videoURL: URL, in directory: URL) -> URL? {
-        let posterURL = directory.appending(path: "lock-screen-poster.jpg")
+        let bounds = Self.largestPanelPixels()
         // Reuse a previously-generated poster rather than re-decoding frame zero on every single
         // publish (every unlock/screensaver-stop that re-asserts the same unchanged wallpaper).
-        if Self.isPoster(posterURL, currentFor: videoURL) { return posterURL }
+        if let saved = Self.savedPoster(in: directory, for: videoURL, covering: bounds) { return saved }
 
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        generator.maximumSize = CGSize(
-            width: ThumbnailDownsampler.maxDimension, height: ThumbnailDownsampler.maxDimension
-        )
+        // The poster fills the screen until the video starts, so anything smaller shows as a soft
+        // picture that snaps sharp. A video smaller than this isn't scaled up.
+        generator.maximumSize = bounds
 
         let semaphore = DispatchSemaphore(value: 0)
         var resultImage: CGImage?
@@ -116,13 +118,65 @@ final class LockScreenExtensionBridge {
         guard let cgImage = resultImage, let data = NSImage(cgImage: cgImage, size: .zero).jpegData else {
             return nil
         }
+        let posterURL = directory.appending(path: Self.posterName(covering: bounds))
         do {
             try data.write(to: posterURL, options: .atomic)
+            Self.removePosters(in: directory, except: posterURL)
             return posterURL
         } catch {
             WWLog.aerial.error("LockScreenExtensionBridge: failed to write first-frame poster: \(error)")
             return nil
         }
+    }
+
+    private static let posterPrefix = "lock-screen-poster"
+
+    /// The widest and tallest panel sizes among the connected screens, asleep ones included. The
+    /// panel's own pixels, not those of a scaled "More Space" mode, which renders bigger than the
+    /// screen can show. CoreGraphics rather than `NSScreen`: publishing runs off the main thread.
+    static func largestPanelPixels() -> CGSize {
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &count)
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetOnlineDisplayList(count, &displays, &count)
+        let panels = displays.prefix(Int(count)).compactMap { display -> CGDisplayMode? in
+            let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
+            return modes.first { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }
+                ?? CGDisplayCopyDisplayMode(display)
+        }
+        guard let width = panels.map(\.pixelWidth).max(), let height = panels.map(\.pixelHeight).max()
+        else { return CGSize(width: 1920, height: 1080) }
+        return CGSize(width: width, height: height)
+    }
+
+    /// The name says what screen size the poster was made for, which its own size can't: a poster
+    /// of a small video is smaller than the screen and still as good as it gets.
+    static func posterName(covering bounds: CGSize) -> String {
+        "\(posterPrefix)-\(Int(bounds.width))x\(Int(bounds.height)).jpg"
+    }
+
+    /// A poster already made for a screen at least this big, from the video as it is now. One made
+    /// for a bigger screen stays in use, so plugging a monitor in and out doesn't remake it.
+    static func savedPoster(in directory: URL, for video: URL, covering bounds: CGSize) -> URL? {
+        posters(in: directory).first { poster in
+            let size = poster.deletingPathExtension().lastPathComponent
+                .dropFirst(posterPrefix.count + 1).split(separator: "x").compactMap { Int($0) }
+            return size.count == 2 && size[0] >= Int(bounds.width) && size[1] >= Int(bounds.height)
+                && isPoster(poster, currentFor: video)
+        }
+    }
+
+    /// Also takes away the unsized, 640 pixel posters of earlier versions.
+    static func removePosters(in directory: URL, except kept: URL) {
+        for poster in posters(in: directory) where poster.lastPathComponent != kept.lastPathComponent {
+            try? FileManager.default.removeItem(at: poster)
+        }
+    }
+
+    private static func posters(in directory: URL) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasPrefix(posterPrefix) && $0.hasSuffix(".jpg") }
+            .map { directory.appending(path: $0) }
     }
 
     /// Whether a saved poster can be used again: it has content, and the video hasn't been

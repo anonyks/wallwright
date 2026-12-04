@@ -55,6 +55,43 @@ final class LockScreenPublishTests: XCTestCase {
         XCTAssertFalse(LockScreenExtensionBridge.isPoster(poster, currentFor: video))
     }
 
+    private let screen = CGSize(width: 3024, height: 1964)
+
+    private func savedPoster(covering bounds: CGSize) -> String? {
+        LockScreenExtensionBridge.savedPoster(in: root, for: video, covering: bounds)?.lastPathComponent
+    }
+
+    func testAPosterMadeForAScreenThisBigIsUsedAgain() throws {
+        try write("video", to: video, at: 1_000)
+        let name = LockScreenExtensionBridge.posterName(covering: screen)
+        try write("poster", to: root.appending(path: name), at: 1_500)
+
+        XCTAssertEqual(savedPoster(covering: screen), name)
+        XCTAssertEqual(savedPoster(covering: CGSize(width: 1920, height: 1080)), name)
+        XCTAssertNil(savedPoster(covering: CGSize(width: 3840, height: 2160)))
+    }
+
+    func testAPosterOfAnEarlierVersionIsRemade() throws {
+        try write("video", to: video, at: 1_000)
+        try write("small", to: root.appending(path: "lock-screen-poster.jpg"), at: 1_500)
+
+        XCTAssertNil(savedPoster(covering: screen))
+    }
+
+    func testOnlyOtherPostersAreRemoved() throws {
+        let kept = root.appending(path: LockScreenExtensionBridge.posterName(covering: screen))
+        for url in [kept, root.appending(path: "lock-screen-poster.jpg"),
+                    root.appending(path: "preview.jpg"), video] {
+            try write("x", to: url, at: 1_000)
+        }
+
+        LockScreenExtensionBridge.removePosters(in: root, except: kept)
+
+        XCTAssertEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.path)),
+            [kept.lastPathComponent, "preview.jpg", "video.mp4"])
+    }
+
     func testAnEmptyPosterIsRemade() throws {
         try write("video", to: video, at: 1_000)
         try write("", to: poster, at: 1_500)
