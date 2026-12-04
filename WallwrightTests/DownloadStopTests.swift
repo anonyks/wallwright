@@ -15,8 +15,10 @@ private final class LocalServer {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "LocalServer")
     private var connections: [NWConnection] = []
+    private var slowRequests = 0
     private var hangUps = 0
 
+    var slowRequestCount: Int { queue.sync { slowRequests } }
     var hangUpCount: Int { queue.sync { hangUps } }
 
     init() throws {
@@ -49,7 +51,9 @@ private final class LocalServer {
             var response = Data("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
             response.append(Data(count: Self.partLength))
             connection.send(content: response, completion: .contentProcessed { _ in })
-            if isSlow { self.noteHangUp(of: connection) }
+            guard isSlow else { return }
+            self.slowRequests += 1
+            self.noteHangUp(of: connection)
         }
     }
 
@@ -170,7 +174,9 @@ final class DownloadStopTests: XCTestCase {
                                thumbnailURL: url, videoURL: url, pageURL: url)
         let model = WallperViewModel()
         model.download(item: item)
-        try await Task.sleep(for: .milliseconds(200))
+        // A fixed pause wasn't always enough on CI, and a request the server never received
+        // never shows as hung up.
+        try await wait(for: "the first request") { server.slowRequestCount == 1 }
 
         model.stopDownload(item: item)
         XCTAssertNil(model.downloadState[item.id])
@@ -181,6 +187,7 @@ final class DownloadStopTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         guard case .downloading? = second else { return XCTFail("Didn't start again") }
         XCTAssertEqual(model.downloadState[item.id], second)
+        try await wait(for: "the second request") { server.slowRequestCount == 2 }
 
         model.stopDownload(item: item)
         try await wait(for: "both connections to close") { server.hangUpCount == 2 }
@@ -191,7 +198,7 @@ final class DownloadStopTests: XCTestCase {
         let model = DirectURLImportViewModel()
         model.urlString = try server.url("slow.mp4").absoluteString
         model.startDownload()
-        try await Task.sleep(for: .milliseconds(200))
+        try await wait(for: "the request") { server.slowRequestCount == 1 }
 
         model.stopDownload()
 
