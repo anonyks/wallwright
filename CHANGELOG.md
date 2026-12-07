@@ -66,6 +66,9 @@ All notable changes to Wallwright are documented here. Format follows
   method left there.
 
 ### Fixed
+- Steam Workshop downloads that never made it into the library, such as one still waiting for
+  review when Wallwright quit, stayed on disk for good. They are now removed when Wallwright
+  opens.
 - A Steam Workshop item that downloaded but then failed to import was deleted anyway, and the
   alert only said "Unkown Error". The download is now kept, and the alert says why the import
   failed. Wallpaper folders and zips added from the Open panel or by dragging also say which
