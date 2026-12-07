@@ -24,10 +24,22 @@ struct WPImportError: LocalizedError {
                                                        helpAnchor: "Contents in Folder(s)",
                                                        recoverySuggestion: "Check the folder(s) you selected and try again")
     
-    static let unkown                   = WPImportError(errorDescription: "Unkown Error",
+    static let unknown                  = WPImportError(errorDescription: "Unknown Error",
                                                         failureReason: "",
                                                         helpAnchor: "",
                                                         recoverySuggestion: "")
+
+    /// For wallpapers that were found but couldn't be imported. Each failure is a line naming the
+    /// wallpaper and why (`PackageImporter.failureLine`).
+    static func notImported(_ failures: [String]) -> WPImportError {
+        let shown = failures.prefix(5).joined(separator: "\n")
+        let more = failures.count > 5 ? "\nand \(failures.count - 5) more" : ""
+        return WPImportError(
+            errorDescription: failures.count == 1 ? "Couldn't Import a Wallpaper" : "Couldn't Import \(failures.count) Wallpapers",
+            failureReason: shown + more,
+            helpAnchor: "",
+            recoverySuggestion: "")
+    }
 }
 
 extension AppDelegate {
@@ -109,12 +121,22 @@ extension AppDelegate {
                 // live recursive directory walk for it). `preparePending` already handles the
                 // unsupported-type check and the title/directory-name fallback this used to do
                 // inline, and `commitImport` posts its own library-changed notification per item.
+                var failures: [String] = []
                 for url in wallpaperURLs {
-                    guard let pending = try? await PackageImporter.preparePending(at: url) else { continue }
-                    _ = await PackageImporter.commitImport(pending)
+                    do {
+                        try await PackageImporter.commitImport(try await PackageImporter.preparePending(at: url))
+                    } catch {
+                        failures.append(PackageImporter.failureLine(url.lastPathComponent, error))
+                    }
                 }
                 for url in zipURLs {
-                    _ = await ZipImporter.importZip(at: url)
+                    failures += await ZipImporter.importZip(at: url).failures
+                }
+                if !failures.isEmpty {
+                    let reported = failures
+                    Task { @MainActor in
+                        self?.contentViewModel.alertImportModal(which: .notImported(reported))
+                    }
                 }
                 if !videoURLs.isEmpty {
                     Task { @MainActor in

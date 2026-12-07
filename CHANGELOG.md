@@ -66,6 +66,10 @@ All notable changes to Wallwright are documented here. Format follows
   method left there.
 
 ### Fixed
+- A Steam Workshop item that downloaded but then failed to import was deleted anyway, and the
+  alert only said "Unkown Error". The download is now kept, and the alert says why the import
+  failed. Wallpaper folders and zips added from the Open panel or by dragging also say which
+  ones weren't imported and why, where before some were skipped without a word.
 - Importing a wallpaper package could delete files outside it. The package's own description says
   which video and preview files to convert or remove, and those names could lead anywhere on the
   Mac. A package that names or links to files outside its own folder is now refused.

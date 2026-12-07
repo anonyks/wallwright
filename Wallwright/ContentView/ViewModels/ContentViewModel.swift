@@ -415,7 +415,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
         let committed = VideoImporter.commitImport(pending)
         cleanupScratchSource(pending.sourceURL)
         if !committed {
-            alertImportModal(which: .unkown)
+            alertImportModal(which: .unknown)
         }
     }
 
@@ -468,22 +468,15 @@ class ContentViewModel: ObservableObject, DropDelegate {
         pending.title = title
         pending.tags = tags
         pending.selectedSceneArtIndex = selectedSceneArtIndex
-        if await !PackageImporter.commitImport(pending) {
-            alertImportModal(which: .unkown)
-        }
-        // `commitImport` only ever copies `pending.sourceDirectory` into the library, never deletes
-        // it (see its own doc comment). For a Steam Workshop download, that's steamcmd's own
-        // Workshop cache (`~/Library/Application Support/Steam/steamapps/workshop/content/431960/
-        // <id>/`), which Wallwright now has its own full copy of — previously left in place
-        // deliberately, to skip re-downloading on a later re-import of the same item, but confirmed
-        // live (2026-10-10) this isn't worth the tradeoff: every Workshop item is a full video
-        // wallpaper (commonly 50-500MB+), permanently duplicated on disk for a re-download that's
-        // already fast (steamcmd's own depot cache handles that). Strictly scoped to
-        // "steamworkshop": the only other possible value here is `nil`, from a manual drag-in of an
-        // already-unpacked folder (`enqueuePackageImport(directory:)`), where `sourceDirectory` is
-        // the user's own original folder wherever they dragged it from — never safe to delete.
-        if pending.sourceProvider == "steamworkshop" {
-            try? FileManager.default.removeItem(at: pending.sourceDirectory)
+        // A Steam Workshop download (steamcmd's cache, `~/Library/Application Support/Steam/
+        // steamapps/workshop/content/431960/<id>/`) is removed once imported: the library has its
+        // own full copy, and keeping both doubled every item on disk (confirmed live 2026-10-10).
+        // It used to be removed when the import failed too, so trying again meant downloading it
+        // all again.
+        do {
+            try await PackageImporter.importAndRelease(pending)
+        } catch {
+            alertImportModal(which: .notImported([PackageImporter.failureLine(pending.title, error)]))
         }
     }
 
@@ -491,16 +484,14 @@ class ContentViewModel: ObservableObject, DropDelegate {
         guard !pendingPackageImports.isEmpty else { return }
         let pending = pendingPackageImports.removeFirst()
         // Same reasoning and the same "steamworkshop" scoping as `commitCurrentPackageImport`'s own
-        // cleanup above — skipping a Steam Workshop download means the user explicitly declined it,
+        // cleanup above (see `PackageImporter.releaseDownload`): skipping a Steam Workshop download means the user explicitly declined it,
         // so there's no reason left to keep its full download in steamcmd's own cache (previously
         // the single largest storage leak in the app, since every Workshop item is a full video
         // wallpaper and this path did nothing). This was unconditional before 2026-10-10, which was
         // a real, separate bug: skipping a manually dragged-in folder deleted the user's own
         // original file from wherever they dragged it from (Desktop, Downloads, anywhere) — found
         // while fixing the Steam-cache cleanup above, not something that was ever safe.
-        if pending.sourceProvider == "steamworkshop" {
-            try? FileManager.default.removeItem(at: pending.sourceDirectory)
-        }
+        PackageImporter.releaseDownload(of: pending)
     }
 
     func skipCurrentImport() {
@@ -546,7 +537,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
         let committed = ImageImporter.commitImport(pending)
         cleanupScratchSource(pending.sourceURL)
         if !committed {
-            alertImportModal(which: .unkown)
+            alertImportModal(which: .unknown)
         }
     }
 
@@ -757,7 +748,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let itemProviders = info.itemProviders(for: [UTType.fileURL])
         guard !itemProviders.isEmpty else {
-            alertImportModal(which: .unkown)
+            alertImportModal(which: .unknown)
             return false
         }
         // Was `.first` — silently dropping every file past the first one in a multi-file Finder
@@ -796,7 +787,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
             urls.append(url)
         }
         guard !urls.isEmpty else {
-            alertImportModal(which: .unkown)
+            alertImportModal(which: .unknown)
             return
         }
 
@@ -805,7 +796,7 @@ class ContentViewModel: ObservableObject, DropDelegate {
 
         for url in urls {
             guard let wallpaper = try? FileWrapper(url: url) else {
-                alertImportModal(which: .unkown)
+                alertImportModal(which: .unknown)
                 continue
             }
 
@@ -830,8 +821,10 @@ class ContentViewModel: ObservableObject, DropDelegate {
                 // `waitUntilExit()`, which can take a long time for a large archive. Running that
                 // on the main thread froze the whole app (unresponsive window, no way to cancel)
                 // for as long as extraction took.
-                let count = await Task.detached(priority: .userInitiated) { await ZipImporter.importZip(at: url) }.value
-                if count == 0 {
+                let result = await Task.detached(priority: .userInitiated) { await ZipImporter.importZip(at: url) }.value
+                if !result.failures.isEmpty {
+                    alertImportModal(which: .notImported(result.failures))
+                } else if result.imported == 0 {
                     alertImportModal(which: .doesNotContainWallpaper)
                 }
             } else if wallpaper.isRegularFile, VideoImporter.importableExtensions.contains(url.pathExtension.lowercased()) {

@@ -114,11 +114,36 @@ enum PackageImporter {
         return try await preparePending(project: project, directory: directory, sourceId: sourceId, sourceProvider: sourceProvider)
     }
 
+    /// Imports `pending`, then removes a Steam Workshop download, which the library now has its
+    /// own copy of. A failed import throws its reason and keeps the download, so trying again
+    /// doesn't have to fetch it all again (a Workshop item is commonly 50 to 500MB).
+    @discardableResult
+    static func importAndRelease(_ pending: PendingPackageImport) async throws -> URL {
+        let imported = try await commitImport(pending)
+        releaseDownload(of: pending)
+        return imported
+    }
+
+    /// One line of an import alert: which wallpaper, and why it wasn't imported.
+    static func failureLine(_ name: String, _ error: Error) -> String {
+        "\(name): \(error.localizedDescription)"
+    }
+
+    /// Removes the download behind `pending` once it's imported or skipped. Only a Steam Workshop
+    /// one: that's steamcmd's own cache. A folder dragged in or picked is the user's own, wherever
+    /// it lives, and is never removed.
+    static func releaseDownload(of pending: PendingPackageImport) {
+        if pending.sourceProvider == "steamworkshop" {
+            try? FileManager.default.removeItem(at: pending.sourceDirectory)
+        }
+    }
+
     /// Copies the package into the wallpapers directory under the (possibly user-edited) title,
     /// rewriting project.json's title/tags/import-metadata fields on the copy — the source
-    /// directory itself (e.g. Steam's own Workshop cache) is left untouched.
+    /// directory itself (e.g. Steam's own Workshop cache) is left untouched. Returns the new
+    /// wallpaper's folder. On failure nothing is left in the library, and the error says why.
     @discardableResult
-    static func commitImport(_ pending: PendingPackageImport) async -> Bool {
+    static func commitImport(_ pending: PendingPackageImport) async throws -> URL {
         let fm = FileManager.default
         let trimmedTitle = pending.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalTitle = trimmedTitle.isEmpty ? pending.sourceDirectory.lastPathComponent : trimmedTitle
@@ -131,8 +156,7 @@ enum PackageImporter {
             guard let data = try? Data(contentsOf: projectURL),
                   var project = try? JSONDecoder().decode(WEProject.self, from: data)
             else {
-                try? fm.removeItem(at: destination)
-                return false
+                throw PackageImportError.missingProjectFile
             }
             // Asked again, of the copy and the names about to be acted on: what `preparePending`
             // looked at may have changed since.
@@ -148,20 +172,14 @@ enum PackageImporter {
             // Must run before the video-type check below: it rewrites `project.type` to "image",
             // so by the time that check runs for a former scene, it's correctly skipped.
             if WEProject.fallbackTypes.contains(project.type.lowercased()) {
-                do {
-                    // `pending.selectedSceneArtIndex` defaults to 0 (the resolver's own best
-                    // guess) when the user never touched the picker, or when there was nothing to
-                    // pick between — either way this is exactly what SceneFallback would have
-                    // extracted on its own, just not re-decoded a second time here.
-                    let candidates = pending.sceneArtCandidates
-                    let chosenArt = candidates.indices.contains(pending.selectedSceneArtIndex)
-                        ? candidates[pending.selectedSceneArtIndex].extracted : nil
-                    project = try await SceneFallback.apply(to: project, in: destination, chosenArt: chosenArt)
-                } catch {
-                    WWLog.importing.error("PackageImporter: scene fallback failed: \(error)")
-                    try? fm.removeItem(at: destination)
-                    return false
-                }
+                // `pending.selectedSceneArtIndex` defaults to 0 (the resolver's own best
+                // guess) when the user never touched the picker, or when there was nothing to
+                // pick between: either way this is exactly what SceneFallback would have
+                // extracted on its own, just not re-decoded a second time here.
+                let candidates = pending.sceneArtCandidates
+                let chosenArt = candidates.indices.contains(pending.selectedSceneArtIndex)
+                    ? candidates[pending.selectedSceneArtIndex].extracted : nil
+                project = try await SceneFallback.apply(to: project, in: destination, chosenArt: chosenArt)
             }
 
             // Unlike VideoImporter's manual-file path, a package import never checked whether its
@@ -187,17 +205,10 @@ enum PackageImporter {
                 // through to writing project.json and returning `true` — a package with a VP9/AV1/
                 // MKV video (fine on Windows, none of it decodable by AVFoundation) "successfully"
                 // registered a wallpaper that shows a black screen or fails outright the moment
-                // it's set, with no error ever surfaced to the user.
-                let transcodedURL: URL
-                do {
-                    (transcodedURL, _) = try await VideoTranscoder.ensureCompatible(
-                        videoURL, outputDirectory: destination, deleteSourceOnSuccess: true
-                    )
-                } catch {
-                    WWLog.importing.error("PackageImporter: transcode failed: \(error)")
-                    try? fm.removeItem(at: destination)
-                    return false
-                }
+                // it's set, with no error ever surfaced to the user. Its reason is now shown too.
+                let (transcodedURL, _) = try await VideoTranscoder.ensureCompatible(
+                    videoURL, outputDirectory: destination, deleteSourceOnSuccess: true
+                )
                 if transcodedURL != videoURL {
                     project.file = transcodedURL.lastPathComponent
                 }
@@ -239,11 +250,11 @@ enum PackageImporter {
             try JSONEncoder().encode(project).write(to: projectURL)
 
             VideoImporter.notifyLibraryChanged()
-            return true
+            return destination
         } catch {
             WWLog.importing.error("PackageImporter: commit failed: \(error)")
             try? fm.removeItem(at: destination)
-            return false
+            throw error
         }
     }
 

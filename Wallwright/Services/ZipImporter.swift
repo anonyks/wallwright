@@ -1,10 +1,16 @@
 import Foundation
 
+struct ZipImportResult {
+    var imported = 0
+    /// One line per wallpaper found in the zip but not imported, naming it and why.
+    var failures: [String] = []
+}
+
 enum ZipImporter {
     /// Extracts a zip file and imports any wallpaper folders (containing project.json) into the
-    /// library. Returns the number of wallpapers successfully imported.
+    /// library.
     @discardableResult
-    static func importZip(at zipURL: URL) async -> Int {
+    static func importZip(at zipURL: URL) async -> ZipImportResult {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appending(path: UUID().uuidString)
 
@@ -19,16 +25,16 @@ enum ZipImporter {
             process.waitUntilExit()
         } catch {
             WWLog.importing.error("ZipImporter: ditto failed: \(error)")
-            return 0
+            return ZipImportResult()
         }
         guard process.terminationStatus == 0 else {
             WWLog.importing.error("ZipImporter: ditto exited with status \(process.terminationStatus)")
-            return 0
+            return ZipImportResult()
         }
 
         // Find wallpaper folders inside extracted content
         let wallpaperURLs = findWallpaperFolders(in: tempDir)
-        var imported = 0
+        var result = ZipImportResult()
 
         for url in wallpaperURLs {
             // Was a raw `FileManager.copyItem` straight to `uniqueWallpaperDestination` — unlike
@@ -40,24 +46,19 @@ enum ZipImporter {
             // forever meant every future sort/impact-badge render fell back to a live recursive
             // directory walk for it). `preparePending` already handles the unsupported-type check
             // and the title/directory-name fallback this used to do inline.
-            let pending: PendingPackageImport
             do {
-                pending = try await PackageImporter.preparePending(at: url)
+                try await PackageImporter.commitImport(try await PackageImporter.preparePending(at: url))
+                result.imported += 1
             } catch {
                 WWLog.importing.notice("ZipImporter: skipping \(url.lastPathComponent): \(error.localizedDescription)")
-                continue
-            }
-            if await PackageImporter.commitImport(pending) {
-                imported += 1
-            } else {
-                WWLog.importing.error("ZipImporter: commit failed for \(url.lastPathComponent)")
+                result.failures.append(PackageImporter.failureLine(url.lastPathComponent, error))
             }
         }
 
         // No separate `notifyLibraryChanged()` needed here — `PackageImporter.commitImport`
         // already posts it per item, and `ContentViewModel`'s subscriber already debounces a burst
         // of these into one refresh (see its own doc comment), same as importing several zips does.
-        return imported
+        return result
     }
 
     /// Recursively searches for directories containing project.json, up to 3 levels deep.

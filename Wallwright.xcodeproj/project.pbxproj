@@ -16,6 +16,7 @@
 		EE00000000000000000000B5 /* SteamStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B6 /* SteamStopTests.swift */; };
 		EE00000000000000000000C3 /* YouTubeStopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000C4 /* YouTubeStopTests.swift */; };
 		EE00000000000000000000CA /* PackageContainmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000CB /* PackageContainmentTests.swift */; };
+		EE00000000000000000000CC /* PackageImportFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000CD /* PackageImportFailureTests.swift */; };
 		EE00000000000000000000C8 /* LockScreenLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000C9 /* LockScreenLoopTests.swift */; };
 		EE00000000000000000000B7 /* LegacyAerialCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */; };
 		EE00000000000000000000B9 /* SavedDesktopPictureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE00000000000000000000BA /* SavedDesktopPictureTests.swift */; };
@@ -277,6 +278,7 @@
 		EE00000000000000000000B6 /* SteamStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SteamStopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000C4 /* YouTubeStopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = YouTubeStopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000CB /* PackageContainmentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PackageContainmentTests.swift; sourceTree = "<group>"; };
+		EE00000000000000000000CD /* PackageImportFailureTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PackageImportFailureTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000C9 /* LockScreenLoopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LockScreenLoopTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LegacyAerialCleanupTests.swift; sourceTree = "<group>"; };
 		EE00000000000000000000BA /* SavedDesktopPictureTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedDesktopPictureTests.swift; sourceTree = "<group>"; };
@@ -757,6 +759,7 @@
 				EE00000000000000000000B6 /* SteamStopTests.swift */,
 				EE00000000000000000000C4 /* YouTubeStopTests.swift */,
 				EE00000000000000000000CB /* PackageContainmentTests.swift */,
+				EE00000000000000000000CD /* PackageImportFailureTests.swift */,
 				EE00000000000000000000C9 /* LockScreenLoopTests.swift */,
 				EE00000000000000000000B8 /* LegacyAerialCleanupTests.swift */,
 				EE00000000000000000000BA /* SavedDesktopPictureTests.swift */,
@@ -1077,6 +1080,7 @@
 				EE00000000000000000000B5 /* SteamStopTests.swift in Sources */,
 				EE00000000000000000000C3 /* YouTubeStopTests.swift in Sources */,
 				EE00000000000000000000CA /* PackageContainmentTests.swift in Sources */,
+				EE00000000000000000000CC /* PackageImportFailureTests.swift in Sources */,
 				EE00000000000000000000C8 /* LockScreenLoopTests.swift in Sources */,
 				EE00000000000000000000B7 /* LegacyAerialCleanupTests.swift in Sources */,
 				EE00000000000000000000B9 /* SavedDesktopPictureTests.swift in Sources */,
