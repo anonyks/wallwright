@@ -181,7 +181,8 @@ enum SteamWorkshopError: LocalizedError {
             return "This Steam account doesn't own Wallpaper Engine — Workshop content is locked to accounts that own the app."
         case .timedOut(let lastOutput):
             let tail = lastOutput.isEmpty ? "" : " Last output before giving up:\n\(lastOutput)"
-            return "steamcmd didn't respond in time.\(tail)"
+            let minutes = Int((SteamWorkshopService.idleLimit / 60).rounded())
+            return "steamcmd showed no progress for \(minutes) minutes, so it was stopped.\(tail)"
         case .downloadFailed(let message):
             return "Download failed: \(message)"
         case .missingProjectFile:
@@ -458,6 +459,40 @@ enum SteamWorkshopService {
     /// How long steamcmd gets to quit when asked, before it's made to.
     private static let quitGracePeriod: TimeInterval = 5
 
+    /// How long a download may go with no output from steamcmd and no change in its workshop
+    /// folder before it's taken as stuck. A fixed limit on the whole download used to be 5
+    /// minutes, which a large item on a slow line can't meet: on 2026-10-29 a 416MB item was cut
+    /// off at 5 minutes on both tries while still downloading.
+    static let idleLimit: TimeInterval = 120
+
+    /// Where steamcmd puts workshop downloads: chunks go to `downloads`, finished items to
+    /// `content`. A change here while steamcmd prints nothing still counts as progress.
+    static var workshopFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/Steam/steamapps/workshop", directoryHint: .isDirectory)
+    }
+
+    /// Enough of a folder's state to see that something in it was written. Sizes as well as
+    /// dates, since steamcmd sets aside a file's full size before filling it in.
+    struct FolderState: Equatable {
+        var entries = 0
+        var bytes: Int64 = 0
+        var allocated: Int64 = 0
+        var newest = Date.distantPast
+
+        init(of folder: URL) {
+            let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .totalFileAllocatedSizeKey]
+            guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return }
+            for case let url as URL in walker {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+                entries += 1
+                bytes += Int64(values.fileSize ?? 0)
+                allocated += Int64(values.totalFileAllocatedSize ?? 0)
+                if let date = values.contentModificationDate, date > newest { newest = date }
+            }
+        }
+    }
+
     /// Ends steamcmd along with whatever its launch script started. Those share a process group
     /// of their own, and one that ignores the request would otherwise keep running, with the
     /// next download failing alongside it.
@@ -480,11 +515,15 @@ enum SteamWorkshopService {
     /// run side by side.
     ///
     /// Cancelling the calling task ends steamcmd and throws `CancellationError`. No progress
-    /// line is delivered after the cancel. `executable` stands in for steamcmd in tests.
+    /// line is delivered after the cancel. A download is ended as stuck only after `idleLimit`
+    /// with no output and no change in `workArea`, however long it runs while it's moving.
+    /// `executable`, `workArea` and `idleLimit` stand in for the real ones in tests.
     static func download(
         itemId: String, username: String, executable: String? = nil,
+        workArea: URL? = nil, idleLimit: TimeInterval = SteamWorkshopService.idleLimit,
         onProgress: @escaping (String) -> Void = { _ in }
     ) async throws -> SteamWorkshopResult {
+        let workArea = workArea ?? workshopFolder
         guard let steamcmd = executable ?? steamcmdPath else { throw SteamWorkshopError.notInstalled }
 
         await downloadQueue.acquire()
@@ -521,6 +560,7 @@ enum SteamWorkshopService {
         var stdoutData = Data()
         var isStarted = false
         var isStopped = false
+        var lastOutput = Date()
         defer {
             stdoutPipe.fileHandleForReading.readabilityHandler = nil
             stderrPipe.fileHandleForReading.readabilityHandler = nil
@@ -528,7 +568,7 @@ enum SteamWorkshopService {
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else { return }
-            syncQueue.sync { stdoutData.append(chunk) }
+            syncQueue.sync { stdoutData.append(chunk); lastOutput = Date() }
             if let text = String(data: chunk, encoding: .utf8) {
                 for line in text.split(separator: "\n") {
                     let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -544,15 +584,15 @@ enum SteamWorkshopService {
         stderrPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else { return }
-            syncQueue.sync { stderrData.append(chunk) }
+            syncQueue.sync { stderrData.append(chunk); lastOutput = Date() }
         }
 
         // If the cached login is missing/stale, steamcmd sits at an interactive password prompt
-        // forever (this call feeds no stdin) — without a timeout that reads as the UI hanging.
-        // Confirmed live (2026-07-26): a real successful download — cached login, no prompt
-        // involved — took 2m11s end to end (steamcmd's own self-update check dominates this, not
-        // the actual file transfer), so anything shorter than a few minutes here throws out
-        // perfectly good downloads as false "timeouts."
+        // forever (this call feeds no stdin), which would read as the UI hanging. So steamcmd is
+        // ended once it has gone `idleLimit` with no output and no change in `workArea`. Its own
+        // update check prints as it goes, and the transfer itself writes to the workshop folder.
+        var watch: DispatchSourceTimer?
+        defer { watch?.cancel() }
         let timeoutTail: String? = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
                 var didResume = false
@@ -574,9 +614,20 @@ enum SteamWorkshopService {
                     continuation.resume(throwing: error)
                     return
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 300) {
+                // Read on the timer's queue only, the first time as the starting point.
+                var folder: FolderState?
+                var lastChange = Date()
+                let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                let interval = min(10, idleLimit / 4)
+                timer.schedule(deadline: .now() + interval, repeating: interval)
+                timer.setEventHandler {
+                    let now = FolderState(of: workArea)
+                    if let folder, now != folder { lastChange = Date() }
+                    folder = now
                     syncQueue.sync {
                         guard !didResume else { return }
+                        let quiet = Date().timeIntervalSince(max(lastChange, lastOutput))
+                        guard quiet >= idleLimit else { return }
                         didResume = true
                         let tail = String(data: stdoutData, encoding: .utf8)?
                             .split(separator: "\n").suffix(6).joined(separator: "\n") ?? ""
@@ -584,6 +635,8 @@ enum SteamWorkshopService {
                         continuation.resume(returning: tail)
                     }
                 }
+                watch = timer
+                timer.resume()
             }
         } onCancel: {
             syncQueue.sync {
