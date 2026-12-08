@@ -150,6 +150,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
     /// a real re-fetch over the network to rebuild on the next window open.
     func windowWillClose(_ notification: Notification) {
         ThumbnailImage.clearCache()
+        RemoteThumbnails.clearCache()
         // After the close finishes, and only if the window stayed closed. A sheet still attached
         // (an import review, say) keeps its interface so it isn't torn down mid-task.
         DispatchQueue.main.async { [weak self] in

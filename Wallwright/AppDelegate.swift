@@ -112,7 +112,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // unaccountable one. Set on `URLCache.shared` (not a dedicated `URLSession`) since that's
         // exactly the cache `URLSession.shared` — and therefore every plain `AsyncImage` in this
         // app — already reads from.
-        URLCache.shared = URLCache(memoryCapacity: 50 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
+        //
+        // Memory kept small: a held response stays until the app quits, and the disk copy serves a
+        // repeat just as well. With a local server and 60 400KB files, 50MB of memory grew the
+        // process by 52MB, 4MB by 5MB, and the second pass came from disk with either (2026-12-08).
+        URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
 
         // 创建设置视窗
         setSettingsWindow()

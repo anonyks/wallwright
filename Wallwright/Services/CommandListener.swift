@@ -179,6 +179,7 @@ final class CommandListener {
             // opening/closing the library window, e.g. from a script or while diagnosing memory
             // footprint live.
             ThumbnailImage.clearCache()
+            RemoteThumbnails.clearCache()
         case "status":
             writeStatus()
         case "palette":

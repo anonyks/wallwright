@@ -66,6 +66,11 @@ All notable changes to Wallwright are documented here. Format follows
   method left there.
 
 ### Fixed
+- Pictures from the browse sources stayed in memory after the library window was closed, along
+  with up to 50MB of downloaded pages and pictures. After a day with the library opened 3 times,
+  Wallwright used 328MB with the window closed. The browse pictures are now let go when the
+  window closes, and downloads are kept on disk only, so browsing again doesn't download them
+  again.
 - Large Steam Workshop items could never finish downloading on a slower connection: every
   download was stopped after 5 minutes, even while it was still going. Now a download runs as
   long as it needs, and is stopped only after 2 minutes with no progress at all, such as when
