@@ -422,7 +422,34 @@ class ContentViewModel: ObservableObject, DropDelegate {
     /// Steam Workshop downloads (and any other pre-formed package import) awaiting review — mirrors
     /// `pendingImports` but for `PendingPackageImport`, since those commit via `PackageImporter`
     /// (a folder copy + project.json rewrite) rather than `VideoImporter`'s bare-file wrap.
-    @Published var pendingPackageImports: [PendingPackageImport] = []
+    @Published var pendingPackageImports: [PendingPackageImport] = [] {
+        // Remembered so that a Steam download still waiting here when the app quits is offered
+        // again at the next launch, not removed (see `SteamWorkshopLeftovers`).
+        didSet { SteamWorkshopLeftovers.rememberAwaitingReview(pendingPackageImports) }
+    }
+
+    /// At launch: Steam downloads that were waiting for review when the app last quit. Added all
+    /// at once, so the remembered list stays whole until they're back. One that can no longer be
+    /// imported is left out, and removed at the next launch.
+    @MainActor
+    func offerForReviewAgain(_ folders: [URL]) async {
+        var restored: [PendingPackageImport] = []
+        for folder in folders {
+            do {
+                let pending = try await PackageImporter.preparePending(
+                    at: folder, sourceId: folder.lastPathComponent, sourceProvider: "steamworkshop")
+                restored.append(pending)
+            } catch {
+                WWLog.importing.error("Steam Workshop download \(folder.lastPathComponent, privacy: .public) can't be offered again: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard !restored.isEmpty else {
+            if !folders.isEmpty { SteamWorkshopLeftovers.rememberAwaitingReview(pendingPackageImports) }
+            return
+        }
+        pendingPackageImports += restored
+        WWLog.importing.notice("Offered \(restored.count) Steam Workshop downloads for review again")
+    }
 
     func enqueuePackageImport(directory: URL, project: WEProject, sourceId: String?) async {
         do {

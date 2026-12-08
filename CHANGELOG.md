@@ -70,9 +70,11 @@ All notable changes to Wallwright are documented here. Format follows
   download was stopped after 5 minutes, even while it was still going. Now a download runs as
   long as it needs, and is stopped only after 2 minutes with no progress at all, such as when
   steamcmd is stuck waiting for a password.
-- Steam Workshop downloads that never made it into the library, such as one still waiting for
-  review when Wallwright quit, stayed on disk for good. They are now removed when Wallwright
-  opens.
+- Steam Workshop downloads that never made it into the library stayed on disk for good. They are
+  now removed when Wallwright opens.
+- A Steam Workshop download still waiting for review when Wallwright quit was lost, and had to be
+  downloaded again. It is now kept and offered for review again the next time the library window
+  opens. Importing or skipping it, or closing the review, lets it be removed as before.
 - A Steam Workshop item that downloaded but then failed to import was deleted anyway, and the
   alert only said "Unkown Error". The download is now kept, and the alert says why the import
   failed. Wallpaper folders and zips added from the Open panel or by dragging also say which

@@ -237,7 +237,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if LegacyAerialCleanup.run() { LockScreenExtensionBridge.shared.restartWallpaperAgent() }
         }
         // Before any Steam Workshop download can start: one only starts from the import panel.
-        DispatchQueue.global(qos: .utility).async { SteamWorkshopLeftovers.remove() }
+        DispatchQueue.global(qos: .utility).async {
+            let waiting = SteamWorkshopLeftovers.tidy()
+            guard !waiting.isEmpty else { return }
+            Task { @MainActor in await AppDelegate.shared.contentViewModel.offerForReviewAgain(waiting) }
+        }
         // Skip for video wallpapers, same as didCurrentWallpaperChange does: a still desktop
         // picture would compete with the extension, which draws both desktop and lock screen.
         if wallpaperViewModel.currentWallpaper.project.type != "video" {
