@@ -59,7 +59,9 @@ All notable changes to Wallwright are documented here. Format follows
   them to BGRA, which should use much less memory. In a test with a 4K file, the video
   decoder used about 236 MB instead of about 600 MB.
 - The library interface is kept in memory only while its window is in use. In testing this
-  lowered the app's memory footprint at launch from about 160 MB to about 76 MB.
+  lowered the app's memory footprint at launch from about 160 MB to about 76 MB. It is let go
+  90 seconds after the window closes, so reopening the library soon after is instant and keeps
+  its place and thumbnails.
 - A video is no longer also registered as one of macOS's own aerial wallpapers; the lock screen
   extension does that job alone. Switching restarts the macOS wallpaper process once instead of
   twice, nothing is copied into Apple's aerial folders, and the first launch removes what the old
@@ -68,8 +70,8 @@ All notable changes to Wallwright are documented here. Format follows
 ### Fixed
 - Pictures from the browse sources stayed in memory after the library window was closed, along
   with up to 50MB of downloaded pages and pictures. After a day with the library opened 3 times,
-  Wallwright used 328MB with the window closed. The browse pictures are now let go when the
-  window closes, and downloads are kept on disk only, so browsing again doesn't download them
+  Wallwright used 328MB with the window closed. The browse pictures are now let go with the
+  library's own, and downloads are kept on disk only, so browsing again doesn't download them
   again.
 - Large Steam Workshop items could never finish downloading on a slower connection: every
   download was stopped after 5 minutes, even while it was still going. Now a download runs as

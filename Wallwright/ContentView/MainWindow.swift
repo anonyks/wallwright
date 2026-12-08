@@ -78,6 +78,10 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
     /// The window's size and position when its interface was released. A new interface would
     /// otherwise resize the window to its own preferred size.
     private var releasedFrame: NSRect?
+    /// The interface and thumbnails are kept this long after a close, so reopening soon after is
+    /// instant and keeps its place. Reopens 25s and 3s apart were seen in the log (2026-12-08).
+    private static let releaseDelay: TimeInterval = 90
+    private var pendingRelease: DispatchWorkItem?
 
     override var window: NSWindow! {
         get {
@@ -122,6 +126,8 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Builds the library interface if it isn't there. Cheap to call when it already is.
     func installContentIfNeeded() {
+        pendingRelease?.cancel()
+        pendingRelease = nil
         guard !hasContent else { return }
         window.contentView = NSHostingView(rootView: AnyView(ContentView(
                 viewModel: AppDelegate.shared.contentViewModel,
@@ -144,20 +150,26 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
         super.windowDidLoad()
     }
 
-    /// Releases the library interface and evicts the shared thumbnail cache (library grid + every browse tab) once nothing can be
-    /// looking at it — keeps the app's footprint down while it's just sitting in the menu bar,
-    /// without touching per-source state (e.g. WallperViewModel's fetched sitemap) that would cost
-    /// a real re-fetch over the network to rebuild on the next window open.
+    /// Releases the library interface and empties the thumbnail caches (library grid and every
+    /// browse tab) once the window has stayed closed for `releaseDelay`, so the app is small while
+    /// it sits in the menu bar. Per-source state (e.g. WallperViewModel's fetched sitemap) is kept,
+    /// since rebuilding it would mean fetching it again.
     func windowWillClose(_ notification: Notification) {
-        ThumbnailImage.clearCache()
-        RemoteThumbnails.clearCache()
-        // After the close finishes, and only if the window stayed closed. A sheet still attached
-        // (an import review, say) keeps its interface so it isn't torn down mid-task.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.hasContent, !self.window.isVisible, self.window.attachedSheet == nil else { return }
+        pendingRelease?.cancel()
+        let release = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingRelease = nil
+            // Only if the window stayed closed. A sheet still attached (an import review, say)
+            // keeps its interface so it isn't torn down mid-task.
+            guard !self.window.isVisible, self.window.attachedSheet == nil else { return }
+            ThumbnailImage.clearCache()
+            RemoteThumbnails.clearCache()
+            guard self.hasContent else { return }
             self.releasedFrame = self.window.frame
             self.window.contentView = NSView()
         }
+        pendingRelease = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseDelay, execute: release)
     }
 
 }

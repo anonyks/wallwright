@@ -174,7 +174,7 @@ final class CommandListener {
             let mainId = WallpaperViewModel.mainScreenId()
             AppDelegate.shared.contentViewModel.togglePinned(AppDelegate.shared.wallpaperViewModel.wallpaper(for: mainId))
         case "clearcache":
-            // Same eviction `MainWindowController.windowWillClose` already calls automatically —
+            // Same eviction `MainWindowController.windowWillClose` runs 90s after a close —
             // exposed here too so it can be triggered (and its effect measured) without actually
             // opening/closing the library window, e.g. from a script or while diagnosing memory
             // footprint live.
