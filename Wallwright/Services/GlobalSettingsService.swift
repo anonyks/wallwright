@@ -1234,15 +1234,16 @@ class GlobalSettingsViewModel: ObservableObject {
                 WallpaperChangeHook.run(for: newValue)
             }
         } else {
-            // No lock screen representation of its own: macOS shows the desktop picture there.
             // Both dispatched together, in this exact order, on one background queue — not as two
             // independent `.async` calls. `remove()` restarts WallpaperAgent when our extension was
             // selected, and that restart resets the visible desktop picture to whatever
             // WallpaperAgent's own state is on respawn. On a concurrent queue the restart could
             // land after `setDesktopImageURL`, silently reverting the desktop to macOS's default
             // (confirmed live). In one closure, writing the desktop picture always comes last.
+            // A picture's lock screen and screen saver show our extension (`publishStill`).
             DesktopUpdates.applySwitch {
-                LockScreenExtensionBridge.shared.remove()
+                LockScreenExtensionBridge.shared.remove(keepingLockScreenStill: newValue.project.type == "image")
+                if newValue.project.type == "image" { LockScreenExtensionBridge.shared.publishStill(wallpaper: newValue) }
                 AppDelegate.shared.setPlacehoderWallpaper(with: newValue)
                 WallpaperChangeHook.run(for: newValue)
             }

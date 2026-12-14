@@ -254,6 +254,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // dispatched here, same as `didCurrentWallpaperChange`, so a slow `setDesktopImageURL`
             // IPC call doesn't stall app launch on the main thread.
             DesktopUpdates.applySwitch {
+                if wallpaper.project.type == "image" { LockScreenExtensionBridge.shared.publishStill(wallpaper: wallpaper) }
                 AppDelegate.shared.setPlacehoderWallpaper(with: wallpaper)
             }
         } else {
@@ -778,6 +779,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastPlaceholderImageURLs: [String: URL] = [:]
     private let lastPlaceholderImageURLsLock = NSLock()
 
+    /// A Dynamic Desktop wallpaper's desktop picture and lock still again, for the time. Main thread.
+    func refreshDynamicDesktopPicture() {
+        let wallpaper = wallpaperViewModel.wallpaper(for: WallpaperViewModel.mainScreenId())
+        guard wallpaper.project.type == "image", wallpaper.project.isDynamicDesktop == true else { return }
+        DesktopUpdates.refresh {
+            AppDelegate.shared.setPlacehoderWallpaper(with: wallpaper)
+            LockScreenExtensionBridge.shared.republishStill()
+        }
+    }
+
     func setPlacehoderWallpaper(with wallpaper: WEWallpaper) {
         switch wallpaper.project.type {
         case "video":
@@ -826,7 +837,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let screenId = WallpaperViewModel.screenId(for: screen)
                 let screenWallpaper = AppDelegate.shared.wallpaperViewModel.wallpapers[screenId] ?? wallpaper
                 guard screenWallpaper.project.type == "image" else { continue }
-                let url = screenWallpaper.wallpaperDirectory.appending(path: screenWallpaper.project.file)
+                var url = screenWallpaper.wallpaperDirectory.appending(path: screenWallpaper.project.file)
+                // After sleep macOS shows its own frame of a Dynamic Desktop picture, not the one drawn
+                // here (2026-12-13), so it gets the same frame still as the lock screen.
+                if screenWallpaper.project.isDynamicDesktop == true,
+                    let still = LockScreenExtensionBridge.lockStill(
+                        for: url, in: screenWallpaper.wallpaperDirectory,
+                        frame: LockScreenExtensionBridge.currentFrame(of: url))
+                {
+                    url = still
+                }
                 lastPlaceholderImageURLsLock.lock()
                 let alreadySet = url == lastPlaceholderImageURLs[screenId]
                 lastPlaceholderImageURLsLock.unlock()

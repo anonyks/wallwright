@@ -34,6 +34,8 @@ final class LockScreenExtensionBridge {
     /// The wallpaper last handed to `publish(wallpaper:)`, so `republishCurrent()` can re-assert
     /// our selection without the caller needing to carry a `WEWallpaper` around.
     private var lastWallpaper: WEWallpaper?
+    /// Same for a still picture (`publishStill`), never set together with `lastWallpaper`.
+    private var lastStill: WEWallpaper?
 
     /// What the last publish that went through handed over. `publish(imageURL:videoURL:)` skips its
     /// copy, store write and restart when nothing would change. Added after confirmed-live evidence
@@ -75,6 +77,7 @@ final class LockScreenExtensionBridge {
     /// reason.
     func publish(wallpaper: WEWallpaper) {
         lastWallpaper = wallpaper
+        lastStill = nil
         let directory = wallpaper.wallpaperDirectory
         let videoURL = directory.appending(path: wallpaper.project.file)
         let poster = Self.poster(for: videoURL, in: directory)
@@ -82,6 +85,73 @@ final class LockScreenExtensionBridge {
             imageURL: poster ?? directory.appending(path: wallpaper.project.preview),
             videoURL: videoURL,
             batteryImageURL: poster.flatMap { Self.batteryStill(for: videoURL, in: directory, poster: $0) })
+    }
+
+    /// Shows a still picture on the lock screen and the screen saver, not the desktop. Both read
+    /// the "Idle" wallpaper, which taking a video down leaves empty, and macOS then shows its own
+    /// default (2026-12-13: Apple's aerials ran with it empty, ours with this extension in it).
+    func publishStill(wallpaper: WEWallpaper) {
+        lastStill = wallpaper
+        lastWallpaper = nil
+        let directory = wallpaper.wallpaperDirectory
+        let source = directory.appending(path: wallpaper.project.file)
+        // A Dynamic Desktop picture gets the frame for the time, as on the desktop.
+        let frame = wallpaper.project.isDynamicDesktop == true ? Self.currentFrame(of: source) : nil
+        publish(imageURL: Self.lockStill(for: source, in: directory, frame: frame) ?? source, lockScreenOnly: true)
+    }
+
+    /// Again for the time of day; nothing for a video.
+    func republishStill() {
+        guard let lastStill else { return }
+        publishStill(wallpaper: lastStill)
+    }
+
+    /// `currentFrameIndex` reads `NSApp` (main thread only) for 2 frames, so that case reads the setting.
+    static func currentFrame(of source: URL) -> Int {
+        let count = DynamicDesktopHEIC.frameCount(in: source)
+        if count == 2 { return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? 1 : 0 }
+        return DynamicDesktopHEIC.currentFrameIndex(frameCount: count)
+    }
+
+    /// The picture (or its `frame`) as a JPEG at the biggest screen's size, next to the original.
+    /// Reused until the picture changes; nil if it can't be made.
+    static func lockStill(for source: URL, in directory: URL, frame: Int? = nil) -> URL? {
+        let bounds = largestPanelPixels()
+        let prefix = frame.map { String(format: "\(stillPrefix)-f%02d", $0) } ?? stillPrefix
+        guard
+            let url = savedPoster(in: directory, for: source, covering: bounds, prefix: prefix)
+                ?? decodedStill(at: source, covering: bounds, frame: frame ?? 0).flatMap({
+                    save($0, in: directory, covering: bounds, prefix: prefix)
+                })
+        else { return nil }
+        pruneStills(in: directory, keeping: url)
+        return url
+    }
+
+    /// Removes other stills once they are 12 hours old: the desktop picture can still be an earlier
+    /// frame, and a file removed under it would bring macOS's default back.
+    static func pruneStills(in directory: URL, keeping kept: URL, olderThan age: TimeInterval = 12 * 3600) {
+        for still in posters(in: directory, prefix: stillPrefix) where still.lastPathComponent != kept.lastPathComponent {
+            let modified = (try? FileManager.default.attributesOfItem(atPath: still.path))?[.modificationDate] as? Date
+            if let modified, Date().timeIntervalSince(modified) > age { try? FileManager.default.removeItem(at: still) }
+        }
+    }
+
+    /// Big enough to cover `bounds` and no bigger, and never scaled up.
+    static func decodedStill(at url: URL, covering bounds: CGSize, frame: Int = 0) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            frame >= 0, frame < CGImageSourceGetCount(source),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, frame, nil) as? [CFString: Any],
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, width > 0,
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, height > 0
+        else { return nil }
+        let scale = min(1, max(bounds.width / width, bounds.height / height))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: (max(width, height) * scale).rounded(.up),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, frame, options as CFDictionary)
     }
 
     /// The video's own actual first frame (time zero), not `project.preview`: that is a thumbnail
@@ -199,6 +269,7 @@ final class LockScreenExtensionBridge {
 
     static let posterPrefix = "lock-screen-poster"
     static let batteryStillPrefix = "lock-screen-battery"
+    static let stillPrefix = "lock-screen-still"
 
     /// The widest and tallest panel sizes among the connected screens, asleep ones included. The
     /// panel's own pixels, not those of a scaled "More Space" mode, which renders bigger than the
@@ -269,8 +340,11 @@ final class LockScreenExtensionBridge {
     /// already-selected check, so this only restarts WallpaperAgent when something else has taken
     /// the selection away or the files have changed.
     func republishCurrent() {
-        guard let lastWallpaper else { return }
-        publish(wallpaper: lastWallpaper)
+        if let lastWallpaper {
+            publish(wallpaper: lastWallpaper)
+        } else if let lastStill {
+            publishStill(wallpaper: lastStill)
+        }
     }
 
     /// Copies `imageURL` (M0, or M1's poster frame) and, when present, `videoURL` (M1) into the
@@ -278,9 +352,10 @@ final class LockScreenExtensionBridge {
     /// "changed" notification (so an already-running extension re-reads it immediately rather
     /// than waiting for the next `acquire`), then selects this extension in `Store/Index.plist`
     /// and restarts WallpaperAgent.
-    func publish(imageURL: URL, videoURL: URL? = nil, batteryImageURL: URL? = nil) {
+    /// `lockScreenOnly` selects it for "Idle" and the screen saver only (`publishStill`).
+    func publish(imageURL: URL, videoURL: URL? = nil, batteryImageURL: URL? = nil, lockScreenOnly: Bool = false) {
         let content = PublishedContent([imageURL] + [videoURL, batteryImageURL].compactMap { $0 })
-        if content == lastPublished, isCurrentlySelected() {
+        if content == lastPublished, lockScreenOnly ? isLockScreenOnlySelected() : isCurrentlySelected() {
             WWLog.aerial.notice("LockScreenExtensionBridge: already selected with unchanged content, skipping restart")
             return
         }
@@ -311,7 +386,14 @@ final class LockScreenExtensionBridge {
         )
         guard hand(over: config) else { return }
 
-        guard updateWallpaperStore() else {
+        // The notification above is enough for a new picture: no WallpaperAgent restart.
+        if lockScreenOnly, isLockScreenOnlySelected() {
+            lastPublished = content
+            WWLog.aerial.notice("LockScreenExtensionBridge: new still handed over, selection unchanged")
+            return
+        }
+
+        guard updateWallpaperStore(lockScreenOnly: lockScreenOnly) else {
             WWLog.aerial.error("LockScreenExtensionBridge: failed to update wallpaper store")
             return
         }
@@ -381,9 +463,11 @@ final class LockScreenExtensionBridge {
     /// "Automatic" picks up our content doesn't work. Pointing the module at the `.appex` does: the
     /// classic screen saver loader has special bridging for `com.apple.wallpaper` extensions.
     /// `remove()` puts the user's own module back.
+    private var extensionPath: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Extensions/WallwrightLockScreenExtension.appex").path
+    }
+
     private func configureScreensaverForWallwright() {
-        let extensionPath = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Extensions/WallwrightLockScreenExtension.appex").path
         let currentPath = ScreensaverMemory.currentModule()?["path"] as? String
         // Before the check below: with our module already set and nothing saved, quitting would
         // otherwise leave it set.
@@ -441,7 +525,23 @@ final class LockScreenExtensionBridge {
         return (first["Provider"] as? String) == providerID
     }
 
-    private func updateWallpaperStore() -> Bool {
+    /// Whether it is the "Idle" wallpaper (only `AllSpacesAndDisplays` keeps it: macOS drops it from
+    /// the display and default slots) and the screen saver.
+    func isLockScreenOnlySelected() -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: storePath)),
+            let store = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+                as? [String: Any],
+            let all = store["AllSpacesAndDisplays"] as? [String: Any],
+            let idle = all["Idle"] as? [String: Any],
+            let content = idle["Content"] as? [String: Any],
+            let choices = content["Choices"] as? [[String: Any]],
+            let first = choices.first
+        else { return false }
+        return (first["Provider"] as? String) == providerID
+            && (ScreensaverMemory.currentModule()?["path"] as? String) == extensionPath
+    }
+
+    private func updateWallpaperStore(lockScreenOnly: Bool = false) -> Bool {
         let storeURL = URL(fileURLWithPath: storePath)
         let storeDir = (storePath as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: storeDir, withIntermediateDirectories: true)
@@ -460,6 +560,15 @@ final class LockScreenExtensionBridge {
         let choice: [String: Any] = [
             "Provider": providerID, "Files": [] as [Any], "Configuration": choiceConfiguration,
         ]
+        if lockScreenOnly {
+            // The shape macOS keeps: `Type` "idle" and only an `Idle` slot (a video's `Linked` goes).
+            let idle: [String: Any] = [
+                "Content": ["Choices": [choice], "Shuffle": "$null", "EncodedOptionValues": "$null"],
+                "LastSet": Date(), "LastUse": Date(),
+            ]
+            store["AllSpacesAndDisplays"] = ["Type": "idle", "Idle": idle]
+            return writeStore(store, to: storeURL)
+        }
         let content: [String: Any] = ["Choices": [choice]]
         let linked: [String: Any] = ["Content": content, "LastSet": Date(), "LastUse": Date()]
         let entry: [String: Any] = ["Type": "linked", "Linked": linked]
@@ -489,6 +598,10 @@ final class LockScreenExtensionBridge {
             store["Spaces"] = spaces
         }
 
+        return writeStore(store, to: storeURL)
+    }
+
+    private func writeStore(_ store: [String: Any], to storeURL: URL) -> Bool {
         guard let newData = try? PropertyListSerialization.data(fromPropertyList: store, format: .binary, options: 0)
         else { return false }
         do {
@@ -507,12 +620,16 @@ final class LockScreenExtensionBridge {
     /// place with no process left running to maintain it produces stale, frozen or blank wallpaper
     /// state. No restart when this extension isn't selected, so switching between two image
     /// wallpapers doesn't restart WallpaperAgent for nothing.
-    func remove() {
+    /// `keepingLockScreenStill` (going to a picture) leaves "Idle" and the screen saver ours.
+    func remove(keepingLockScreenStill: Bool = false) {
         lastWallpaper = nil
-        lastPublished = nil
-        lastConfig = nil
-        // Even when our wallpaper isn't selected: the screen saver can be set without it.
-        ScreensaverMemory.restore()
+        if !keepingLockScreenStill {
+            lastStill = nil
+            lastPublished = nil
+            lastConfig = nil
+            // Even when our wallpaper isn't selected: the screen saver can be set without it.
+            ScreensaverMemory.restore()
+        }
         let storeURL = URL(fileURLWithPath: storePath)
         guard let data = try? Data(contentsOf: storeURL),
             var store = try? PropertyListSerialization.propertyList(
@@ -520,7 +637,8 @@ final class LockScreenExtensionBridge {
             ) as? [String: Any]
         else { return }
 
-        guard Self.clearOwnSlots(in: &store, providerID: providerID) else { return }
+        guard Self.clearOwnSlots(in: &store, providerID: providerID, keeping: keepingLockScreenStill ? ["Idle"] : [])
+        else { return }
 
         guard let newData = try? PropertyListSerialization.data(fromPropertyList: store, format: .binary, options: 0)
         else { return }
@@ -537,9 +655,11 @@ final class LockScreenExtensionBridge {
 
     /// Empties the choices of every slot selecting this extension's `Provider` id.
     @discardableResult
-    private static func clearOwnSlots(in dict: inout [String: Any], providerID: String) -> Bool {
+    static func clearOwnSlots(in dict: inout [String: Any], providerID: String, keeping: Set<String> = [])
+        -> Bool
+    {
         var changed = false
-        for key in Array(dict.keys) {
+        for key in Array(dict.keys) where !keeping.contains(key) {
             guard var nested = dict[key] as? [String: Any] else { continue }
             if isOwnSlot(nested, providerID: providerID) {
                 var content = nested["Content"] as? [String: Any] ?? [:]
@@ -549,7 +669,7 @@ final class LockScreenExtensionBridge {
                 changed = true
                 continue
             }
-            if clearOwnSlots(in: &nested, providerID: providerID) {
+            if clearOwnSlots(in: &nested, providerID: providerID, keeping: keeping) {
                 dict[key] = nested
                 changed = true
             }

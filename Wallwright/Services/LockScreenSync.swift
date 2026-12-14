@@ -120,6 +120,7 @@ final class LockScreenSync {
         DesktopUpdates.refresh {
             LockScreenExtensionBridge.shared.republishCurrent()
         }
+        AppDelegate.shared.refreshDynamicDesktopPicture()
     }
 
     @objc private func powerSourceDidChange() {
@@ -136,6 +137,8 @@ final class LockScreenSync {
         // where the assertion actively prevents that natural sleep for up to `assertionTimeout`,
         // this is the only thing that pauses it at all for that whole window.
         NotificationCenter.default.post(name: Self.screenDidLockNotification, object: nil)
+        // A Dynamic Desktop picture gets the frame for now.
+        AppDelegate.shared.refreshDynamicDesktopPicture()
         guard assertionID == 0, !BatteryMonitor.checkOnBattery() else { return }
         IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
@@ -182,5 +185,6 @@ final class LockScreenSync {
         DesktopUpdates.refresh {
             LockScreenExtensionBridge.shared.republishCurrent()
         }
+        AppDelegate.shared.refreshDynamicDesktopPicture()
     }
 }
