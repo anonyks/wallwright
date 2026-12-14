@@ -135,6 +135,31 @@ final class LockScreenStillTests: XCTestCase {
         XCTAssertEqual(providers(store, ["AllSpacesAndDisplays", "Idle"]), [])
     }
 
+    func testADesktopLeftLinkedAndEmptyGetsThePicture() throws {
+        let empty: [String: Any] = ["Type": "linked", "Linked": slot(nil)]
+        let kept: [String: Any] = ["Type": "individual", "Desktop": slot("com.apple.wallpaper.choice.image"), "Idle": slot(nil)]
+        var store: [String: Any] = [
+            "SystemDefault": kept,
+            "Displays": ["A": kept],
+            "Spaces": ["S1": ["Default": empty, "Displays": ["A": empty]], "S2": ["Default": kept, "Displays": ["A": kept]]],
+        ]
+        XCTAssertTrue(LockScreenExtensionBridge.hasEmptyLinkedSlot(in: store))
+        let picture = URL(fileURLWithPath: "/tmp/a b/still.jpg")
+        XCTAssertTrue(LockScreenExtensionBridge.fillEmptyLinkedSlots(in: &store, picture: picture))
+        XCTAssertFalse(LockScreenExtensionBridge.hasEmptyLinkedSlot(in: store))
+        XCTAssertFalse(LockScreenExtensionBridge.fillEmptyLinkedSlots(in: &store, picture: picture), "nothing more to fill")
+        XCTAssertEqual(providers(store, ["Spaces", "S1", "Default", "Desktop"]), ["com.apple.wallpaper.choice.image"])
+        XCTAssertEqual(providers(store, ["Spaces", "S1", "Displays", "A", "Desktop"]), ["com.apple.wallpaper.choice.image"])
+        XCTAssertEqual(providers(store, ["Spaces", "S1", "Default", "Idle"]), [])
+        let choice = try XCTUnwrap(((store["Spaces"] as? [String: Any])?["S1"] as? [String: Any])?["Default"] as? [String: Any])
+        let configuration = ((((choice["Desktop"] as? [String: Any])?["Content"] as? [String: Any])?["Choices"] as? [[String: Any]])?.first?["Configuration"]) as? Data
+        let decoded = try PropertyListSerialization.propertyList(from: try XCTUnwrap(configuration), options: [], format: nil) as? [String: Any]
+        XCTAssertEqual(decoded?["type"] as? String, "imageFile")
+        XCTAssertEqual((decoded?["url"] as? [String: Any])?["relative"] as? String, "file:///tmp/a%20b/still.jpg")
+        // A desktop that already had a picture is left as it was.
+        XCTAssertEqual(providers(store, ["Spaces", "S2", "Default", "Desktop"]), ["com.apple.wallpaper.choice.image"])
+    }
+
     private func png(width: Int, height: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("still-\(UUID().uuidString).png")
         let context = CGContext(

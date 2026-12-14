@@ -393,7 +393,7 @@ final class LockScreenExtensionBridge {
             return
         }
 
-        guard updateWallpaperStore(lockScreenOnly: lockScreenOnly) else {
+        guard updateWallpaperStore(lockScreenOnly: lockScreenOnly, picture: imageURL) else {
             WWLog.aerial.error("LockScreenExtensionBridge: failed to update wallpaper store")
             return
         }
@@ -526,11 +526,12 @@ final class LockScreenExtensionBridge {
     }
 
     /// Whether it is the "Idle" wallpaper (only `AllSpacesAndDisplays` keeps it: macOS drops it from
-    /// the display and default slots) and the screen saver.
+    /// the display and default slots), the screen saver, and no desktop is left empty.
     func isLockScreenOnlySelected() -> Bool {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: storePath)),
             let store = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
                 as? [String: Any],
+            !Self.hasEmptyLinkedSlot(in: store),
             let all = store["AllSpacesAndDisplays"] as? [String: Any],
             let idle = all["Idle"] as? [String: Any],
             let content = idle["Content"] as? [String: Any],
@@ -541,7 +542,7 @@ final class LockScreenExtensionBridge {
             && (ScreensaverMemory.currentModule()?["path"] as? String) == extensionPath
     }
 
-    private func updateWallpaperStore(lockScreenOnly: Bool = false) -> Bool {
+    private func updateWallpaperStore(lockScreenOnly: Bool = false, picture: URL? = nil) -> Bool {
         let storeURL = URL(fileURLWithPath: storePath)
         let storeDir = (storePath as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: storeDir, withIntermediateDirectories: true)
@@ -567,6 +568,7 @@ final class LockScreenExtensionBridge {
                 "LastSet": Date(), "LastUse": Date(),
             ]
             store["AllSpacesAndDisplays"] = ["Type": "idle", "Idle": idle]
+            if let picture { _ = Self.fillEmptyLinkedSlots(in: &store, picture: picture) }
             return writeStore(store, to: storeURL)
         }
         let content: [String: Any] = ["Choices": [choice]]
@@ -599,6 +601,71 @@ final class LockScreenExtensionBridge {
         }
 
         return writeStore(store, to: storeURL)
+    }
+
+    /// The entries that choose a desktop: the default, each display, and both for each space.
+    private static func desktopEntryPaths(in store: [String: Any]) -> [[String]] {
+        var paths: [[String]] = [["SystemDefault"]]
+        for display in (store["Displays"] as? [String: Any] ?? [:]).keys { paths.append(["Displays", display]) }
+        for (space, value) in store["Spaces"] as? [String: Any] ?? [:] {
+            paths.append(["Spaces", space, "Default"])
+            for display in ((value as? [String: Any])?["Displays"] as? [String: Any] ?? [:]).keys {
+                paths.append(["Spaces", space, "Displays", display])
+            }
+        }
+        return paths
+    }
+
+    private static func entry(at path: [String], in store: [String: Any]) -> [String: Any]? {
+        var node: Any = store
+        for key in path { guard let next = (node as? [String: Any])?[key] else { return nil }; node = next }
+        return node as? [String: Any]
+    }
+
+    private static func isEmptyLinked(_ entry: [String: Any]) -> Bool {
+        guard entry["Type"] as? String == "linked", let linked = entry["Linked"] as? [String: Any] else { return false }
+        return ((linked["Content"] as? [String: Any])?["Choices"] as? [Any] ?? []).isEmpty
+    }
+
+    private static func replacing(_ path: ArraySlice<String>, in dict: [String: Any], with value: [String: Any])
+        -> [String: Any]
+    {
+        guard let key = path.first else { return dict }
+        var copy = dict
+        copy[key] = path.count == 1 ? value : replacing(path.dropFirst(), in: dict[key] as? [String: Any] ?? [:], with: value)
+        return copy
+    }
+
+    /// A `linked` desktop with nothing chosen, which is what taking our video down leaves, shows
+    /// macOS's own default wallpaper on a lock (2026-12-14: the space in use after a reboot was one).
+    static func hasEmptyLinkedSlot(in store: [String: Any]) -> Bool {
+        desktopEntryPaths(in: store).contains { entry(at: $0, in: store).map(isEmptyLinked) ?? false }
+    }
+
+    /// Gives each of those the picture, as a desktop of its own the way macOS keeps one.
+    @discardableResult
+    static func fillEmptyLinkedSlots(in store: inout [String: Any], picture: URL) -> Bool {
+        guard let configuration = try? PropertyListSerialization.data(
+            fromPropertyList: ["type": "imageFile", "url": ["relative": picture.absoluteString]] as [String: Any],
+            format: .binary, options: 0)
+        else { return false }
+        func slot(_ choices: [[String: Any]]) -> [String: Any] {
+            [
+                "Content": ["Choices": choices, "Shuffle": "$null", "EncodedOptionValues": "$null"],
+                "LastSet": Date(), "LastUse": Date(),
+            ]
+        }
+        let choice: [String: Any] = [
+            "Provider": "com.apple.wallpaper.choice.image", "Files": [] as [Any], "Configuration": configuration,
+        ]
+        var changed = false
+        for path in desktopEntryPaths(in: store) {
+            guard let existing = entry(at: path, in: store), isEmptyLinked(existing) else { continue }
+            let filled: [String: Any] = ["Type": "individual", "Desktop": slot([choice]), "Idle": slot([])]
+            store = replacing(path[...], in: store, with: filled)
+            changed = true
+        }
+        return changed
     }
 
     private func writeStore(_ store: [String: Any], to storeURL: URL) -> Bool {

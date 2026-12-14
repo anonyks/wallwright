@@ -79,6 +79,10 @@ All notable changes to Wallwright are documented here. Format follows
   time of day, picked again as the screen locks, and not always its first frame. macOS's own
   desktop picture for it is now a picture of that same frame too, because after a long sleep
   macOS showed its own choice of frame, which didn't match the one on the desktop.
+- After a restart the lock screen could show macOS's default wallpaper even with a picture or a
+  Dynamic Desktop wallpaper set. Taking a video wallpaper down left desktops that macOS reuses
+  after a restart set to nothing, and a lock reads the one in use. Wallwright now gives every
+  such desktop the picture.
 - Pictures from the browse sources stayed in memory after the library window was closed, along
   with up to 50MB of downloaded pages and pictures. After a day with the library opened 3 times,
   Wallwright used 328MB with the window closed. The browse pictures are now let go with the
