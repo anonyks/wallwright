@@ -132,8 +132,9 @@ All notable changes to Wallwright are documented here. Format follows
   crop or pin change.
 - "Other Application Playing Audio" no longer stops working after the wallpaper has been
   unmuted once, and a change to the rule takes effect right away.
-- A wallpaper paused because a window covered it is checked again as soon as it is visible,
-  instead of staying frozen for another second or more.
+- A wallpaper paused because a window covered it plays again the moment it comes back into
+  view, for example as a desktop swap starts sliding in, instead of staying frozen for another
+  second or more.
 - Reset Position moves the clock right away.
 - After several quick wallpaper switches, the lock screen and `on_change.sh` no longer end up on
   an earlier wallpaper.
