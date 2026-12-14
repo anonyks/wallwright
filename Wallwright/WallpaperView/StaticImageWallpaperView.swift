@@ -79,12 +79,13 @@ struct StaticImageWallpaperView: NSViewRepresentable {
             // live (2026-08-09) an 8K (7652x4073) wallpaper source was decoding to a ~119MB
             // IOSurface on a screen that physically only shows 3024x1964 pixels.
             DispatchQueue.global(qos: .userInitiated).async { [weak view, weak coordinator] in
-                let cgImage = ThumbnailDownsampler.decodedForScreen(at: url, screen: screen)
+                // One copy of the picture in memory, not two: see `StillSurface`.
+                let contents = ThumbnailDownsampler.decodedForScreen(at: url, screen: screen).map(StillSurface.contents(for:))
                 DispatchQueue.main.async {
                     guard let view, let coordinator, coordinator.loadGeneration == generation else { return }
                     Self.dissolve(view.layer)
                     view.layer?.contentsGravity = coordinator.gravity
-                    view.layer?.contents = cgImage
+                    view.layer?.contents = contents
                     coordinator.reveal.show()
                     AppDelegate.shared.releaseClockWindows(showing: wallpaper.wallpaperDirectory)
                 }
@@ -228,6 +229,7 @@ struct StaticImageWallpaperView: NSViewRepresentable {
             // main avoids a real, visible hitch for something this infrequent.
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak view] in
                 guard let cgImage = DynamicDesktopHEIC.frame(at: index, in: url, maxPixelSize: maxPixelSize) else { return }
+                let contents = StillSurface.contents(for: cgImage)
                 DispatchQueue.main.async {
                     // `lastFrameIndex` is only advanced here, on a confirmed successful decode — it
                     // used to be set eagerly right after the `guard` above, before the decode even
@@ -238,7 +240,7 @@ struct StaticImageWallpaperView: NSViewRepresentable {
                     // the last successfully-decoded frame for hours, until the clock moved on to a
                     // completely different index.
                     self?.lastFrameIndex = index
-                    view?.layer?.contents = cgImage
+                    view?.layer?.contents = contents
                     self?.reveal.show()
                     AppDelegate.shared.releaseClockWindows(showing: url.deletingLastPathComponent())
                 }

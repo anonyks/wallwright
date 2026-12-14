@@ -38,6 +38,9 @@ All notable changes to Wallwright are documented here. Format follows
 - Wallpaper folders added, removed or renamed in Finder show up without a relaunch.
 
 ### Changed
+- A still wallpaper is held in memory once, not twice: about 36MB less for a 4K picture on a
+  Retina screen (130MB down to 94MB for the app). It looks the same; a picture that isn't plain
+  opaque RGB (grey, 16-bit, see-through) is shown as before.
 - "Laptop on battery" set to Pause or Stop now applies to the lock screen too: on battery it
   shows a still picture instead of playing the video. For a video that opens on a blank frame,
   that picture is taken from further into it.

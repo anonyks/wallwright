@@ -19,7 +19,9 @@
 //
 
 import AppKit
+import CoreVideo
 import ImageIO
+import IOSurface
 
 enum ThumbnailDownsampler {
     /// Comfortably larger than any place a generated thumbnail is actually displayed (grid cells,
@@ -133,5 +135,53 @@ extension NSImage {
         // with no size-dependent redraw step to go wrong.
         guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return NSBitmapImageRep(cgImage: cgImage).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+    }
+}
+
+/// A decoded still picture held as one IOSurface, so it exists once in memory. A `CGImage` set as
+/// layer contents is kept by the layer and copied again by Core Animation for the window server
+/// (55.6MB for one 4K still, measured 2026-12-12); a surface is read in place.
+///
+/// It is tagged with the picture's colour space (untagged was off by up to 117 of 255). Only opaque
+/// 8-bit RGB that is not HDR or extended range is converted; `make` gives nil for anything else,
+/// which stays a `CGImage`. Compared offscreen with `CARenderer`: at most 1 of 255 off on real images.
+enum StillSurface {
+    /// What to show for `image`: its surface if it has one, else the image.
+    static func contents(for image: CGImage) -> Any {
+        make(from: image) ?? image
+    }
+
+    static func make(from image: CGImage) -> IOSurface? {
+        guard let space = image.colorSpace, space.model == .rgb,
+              !space.isHDR(), !CGColorSpaceUsesExtendedRange(space),
+              image.bitsPerComponent == 8, image.bitsPerPixel <= 32,
+              !image.bitmapInfo.contains(.floatComponents),
+              [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        else { return nil }
+        let width = image.width, height = image.height
+        guard width > 0, height > 0, width <= 16384, height <= 16384 else { return nil }
+
+        let properties: [CFString: Any] = [
+            kIOSurfaceWidth: width,
+            kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerElement: 4,
+            kIOSurfaceBytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4),
+            kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ]
+        guard let surface = IOSurfaceCreate(properties as CFDictionary),
+              IOSurfaceLock(surface, [], nil) == kIOReturnSuccess
+        else { return nil }
+        defer { IOSurfaceUnlock(surface, [], nil) }
+        // Same colour space as the picture and the same size, so the pixels are copied across
+        // as they are, not converted. Opaque, so every alpha byte is written as full.
+        guard let context = CGContext(
+            data: IOSurfaceGetBaseAddress(surface), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: IOSurfaceGetBytesPerRow(surface), space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+              let plist = space.copyPropertyList()
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, plist)
+        return surface
     }
 }
